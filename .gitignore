@@ -1,10 +1,31 @@
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.venv/
-*.egg-info/
-data/raw/
-results/prediction_demo.csv
-.mplconfig/
+# PlatformIO and editor build/cache artifacts
 build/
 dist/
+.pio/
+/compile_commands.json
+.vscode/.browse.c_cpp.db*
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/ipch/
+
+# Python environments and caches
+.venv/
+.venv-*/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mplconfig/
+
+# Local acquisitions, raw downloads and temporary study outputs
+.env*
+!.env.example
+local/
+ml/data/raw/
+ml/results/prediction_demo.csv
+ml/results/.study-*/
+
+# OS metadata
+.DS_Store
+Thumbs.db

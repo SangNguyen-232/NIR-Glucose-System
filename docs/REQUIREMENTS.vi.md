@@ -2,7 +2,7 @@
 
 Tiến hành kiểm tra, phân tích, sửa đổi, thay thế, loại bỏ hoặc triển khai lại toàn bộ những thành phần cần thiết trong dự án hiện tại để đáp ứng phạm vi nghiên cứu mới một cách chi tiết, đầy đủ, chính xác, khoa học, nhất quán và có khả năng kiểm chứng.
 
-Sử dụng [Proposal.md](docs/Proposal.md) làm tài liệu nền tảng để xác định mục tiêu nghiên cứu, nguyên lý hoạt động, danh sách linh kiện và các yêu cầu kỹ thuật của đề tài.
+Sử dụng [Proposal.md](Proposal.md) làm tài liệu nền tảng để xác định mục tiêu nghiên cứu, nguyên lý hoạt động, danh sách linh kiện và các yêu cầu kỹ thuật của đề tài.
 
 ## I. THAY ĐỔI PHẠM VI NGHIÊN CỨU
 

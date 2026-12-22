@@ -13,7 +13,7 @@ Các registry JSON chứa URL chính xác, loại nguồn, revision/phần đã 
 - [ESP32-S3 — Espressif](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf): CPU/FPU/SRAM, clock và các chế độ nguồn; chưa phải số RAM còn lại trên board.
 - [Yolo UNO — OhStem](https://ohstem.vn/san-pham/yolo-uno/): board gốc, thông tin Flash chưa nhất quán; cần xác minh revision/pinout.
 
-Hai mã LED≈1050 nm và MOSFET chưa được Proposal chốt nên không có datasheet tương ứng duy nhất. Phân tích đầy đủ và sai khác Proposal nằm ở [HARDWARE.md](HARDWARE.md); dữ liệu máy đọc ở [hardware_sources.json](../config/study.json). Các tài liệu về cảm biến dự phòng được Proposal dẫn không được coi là linh kiện đã chọn.
+Trong [Proposal](Proposal.md), mã LED gần 1050 nm và mã MOSFET còn để ngỏ. Thiết kế KiCad hiện ghi AO3400A. Cần xác nhận mã và bước sóng thực của LED3. Xem [phân tích phần cứng](hardware/HARDWARE.md), [nguồn linh kiện](../ml/data/provenance/hardware_sources.json) và mục `hardware` của [cấu hình nghiên cứu](../ml/config/study.json).
 
 ## 2. Dataset và nghiên cứu gốc
 
@@ -23,7 +23,7 @@ Hai mã LED≈1050 nm và MOSFET chưa được Proposal chốt nên không có 
 - [Yao và cộng sự, Cambridge CAM.110905](https://www.repository.cam.ac.uk/items/8e00a93c-0bee-4a5a-8fd7-d12397c627da): ứng viên absorptance và nồng độ %, chưa kiểm chứng đủ biến/đơn vị để sử dụng.
 - [NIST SP260-253, mục 4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.260-253.pdf): khối lượng mol glucose 180.156 g/mol, dùng để đổi mmol/L → mg/dL; không dùng mẫu huyết thanh NIST trong benchmark.
 
-Xem [DATASET.md](DATASET.md), [dataset_sources.json](../data/reference/metadata.json), snapshot API `data/reference/repository_metadata.json` và hash nguồn trong `metadata.json`.
+Xem [DATASET.md](study/DATASET.md), [dataset_sources.json](../ml/data/provenance/dataset_sources.json), [bản chụp API](../ml/data/reference/repository_metadata.json) và [mã băm nguồn](../ml/data/reference/metadata.json).
 
 ## 3. Cơ sở toán và phần mềm
 
@@ -31,4 +31,4 @@ Xem [DATASET.md](DATASET.md), [dataset_sources.json](../data/reference/metadata.
 - [LinearRegression 1.2.2](https://scikit-learn.org/1.2/modules/generated/sklearn.linear_model.LinearRegression.html), [Ridge 1.2.2](https://scikit-learn.org/1.2/modules/generated/sklearn.linear_model.Ridge.html), [PLSRegression 1.2.2](https://scikit-learn.org/1.2/modules/generated/sklearn.cross_decomposition.PLSRegression.html), [SVR 1.2.2](https://scikit-learn.org/1.2/modules/generated/sklearn.svm.SVR.html): objective, tham số và hành vi đúng phiên bản đã chạy.
 - [StandardScaler 1.2.2](https://scikit-learn.org/1.2/modules/generated/sklearn.preprocessing.StandardScaler.html) và [grouped cross-validation](https://scikit-learn.org/1.2/modules/cross_validation.html#group-shuffle-split): phép chuẩn hóa fit-only và tách nhóm lặp.
 
-Các công thức, độ phức tạp và giới hạn ở [ALGORITHMS.md](ALGORITHMS.md); registry [algorithm_sources.json](../config/study.json). Chỉ số sai số, bootstrap, Q, payload và phân tích lượng tử hóa được định nghĩa ngay trong tài liệu/mã; Q và biên 5% là lựa chọn phương pháp của dự án, không được gắn cho một tiêu chuẩn ngoài.
+Các công thức, độ phức tạp và giới hạn ở [ALGORITHMS.md](study/ALGORITHMS.md). Danh mục [algorithm_sources.json](../ml/data/provenance/algorithm_sources.json) ghi nguồn của từng phương pháp. Chỉ số sai số, bootstrap, Q, payload và phân tích lượng tử hóa được định nghĩa ngay trong tài liệu/mã; Q và biên 5% là lựa chọn phương pháp của dự án, không được gắn cho một tiêu chuẩn ngoài.

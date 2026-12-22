@@ -1,0 +1,38 @@
+{
+  "sample_id": "test-0001",
+  "source_file": "ValidationData.txt",
+  "source_row": "2",
+  "algorithm": "ols",
+  "features": [
+    "a850",
+    "a940",
+    "a1050"
+  ],
+  "input_values_used": [
+    0.019665002822876,
+    0.0270817577838898,
+    0.0243116617202759
+  ],
+  "original_temperature_c": "36.9000015258789",
+  "formula_output_unit": "mg/dL",
+  "intercept_mg_dl": -975.4446869663072,
+  "formula": "g_hat=intercept+sum_j(weights_j*x_j)",
+  "weights": [
+    -519899.41586484225,
+    -701897.0959287934,
+    1262786.0037778008
+  ],
+  "products_mg_dl": [
+    -10223.823480593706,
+    -19008.60714115925,
+    30700.426148944938
+  ],
+  "sum_products_mg_dl": 1467.9955271919825,
+  "estimated_glucose_mg_dl": 492.5508402256751,
+  "reference_mmol_l": 25.0,
+  "reference_mg_dl": 450.39,
+  "signed_error_mg_dl": 42.16084022567509,
+  "absolute_error_mg_dl": 42.16084022567509,
+  "relative_error_percent": 9.36096277130378,
+  "scope": "Retrospective independent-source test reporting; not used to reselect algorithms; not Proposal hardware"
+}
