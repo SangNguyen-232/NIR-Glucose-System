@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "seed": 20261030,
+  "algorithm_version": "1.2.0",
+  "features": [
+    "a850",
+    "a940",
+    "a1050"
+  ],
+  "tune_group_fraction": 0.25,
+  "selection": {
+    "score": "(RMSE + MAE + abs(Bias) + percentile90(composition_RMSE)) / 4",
+    "near_best_fraction": 0.05,
+    "tie_break_order": [
+      "payload_float32_bytes",
+      "score_with_numerical_tolerance",
+      "hyperparameter_count",
+      "algorithm_name"
+    ],
+    "freeze_training": "Fit on the fit partition only",
+    "status": "provisional_reference_only",
+    "score_tie_atol_mg_dl": 1e-08,
+    "score_tie_rtol": 1e-10,
+    "amendment_scope": "Post-test review of the numerical tie rule. Selection in this run uses tuning scores and model complexity only.",
+    "hyperparameter_count": {
+      "ols": 0,
+      "ridge": 1,
+      "pls": 1,
+      "svr_rbf": 3
+    }
+  },
+  "grids": {
+    "ols": [
+      {}
+    ],
+    "ridge": [
+      {
+        "alpha": 0.001
+      },
+      {
+        "alpha": 0.01
+      },
+      {
+        "alpha": 0.1
+      },
+      {
+        "alpha": 1.0
+      },
+      {
+        "alpha": 10.0
+      },
+      {
+        "alpha": 100.0
+      },
+      {
+        "alpha": 1000.0
+      }
+    ],
+    "pls": [
+      {
+        "n_components": 1
+      },
+      {
+        "n_components": 2
+      },
+      {
+        "n_components": 3
+      }
+    ],
+    "svr_rbf": {
+      "C": [
+        10.0,
+        100.0,
+        1000.0
+      ],
+      "epsilon": [
+        1.0,
+        10.0
+      ],
+      "gamma": [
+        "scale",
+        0.1,
+        1.0
+      ]
+    }
+  },
+  "uncertainty": {
+    "bootstrap_groups": 1000,
+    "coverage": 0.95
+  },
+  "protocol_version": 3,
+  "full_spectrum": {
+    "components": [
+      1,
+      2,
+      3,
+      5,
+      8,
+      10,
+      15
+    ],
+    "bootstrap_repetitions": 1000,
+    "role": "diagnostic_only_not_selection",
+    "preprocessing": "StandardScaler fitted on fit rows, PLS(scale=False), all 4200 source wavelengths"
+  },
+  "study": {
+    "version": "1.2.0",
+    "test_role": "Retrospective evaluation. Historical test results were known before the tie rule was revised.",
+    "historical_test_already_seen": true,
+    "temperature_role": "Exploratory source-temperature candidate, excluded from four-family selection",
+    "temperature_algorithm": "ols_temperature",
+    "temperature_imputation": "median of fit temperatures only"
+  },
+  "sources": {
+    "dataset": "https://doi.org/10.18710/NSHFAK",
+    "paper": "https://onlinelibrary.wiley.com/doi/full/10.1002/jbio.202000450",
+    "algorithms": "https://scikit-learn.org/1.2/modules/classes.html",
+    "temperature_imputation": "https://scikit-learn.org/1.2/modules/generated/sklearn.impute.SimpleImputer.html"
+  }
+}

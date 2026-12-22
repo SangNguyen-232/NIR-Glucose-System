@@ -1,42 +1,42 @@
 """Display LED phases and OPT101 samples without changing USB JSON."""
 
 import json
-import re
 
 from platformio.device.monitor.filters.base import DeviceMonitorFilterBase
 
-_OPT_ERRORS = {
-    "ads1115_missing": "Không tìm thấy ADS1115 (0x49). Kiểm tra J1 và U1.",
-    "i2c_scl_low": "SCL đang ở mức LOW. Kiểm tra J1 và U1.",
-    "i2c_sda_low": "SDA đang ở mức LOW. Kiểm tra J1 và U1.",
-    "i2c_timeout": "Hết thời gian chờ I²C. Kiểm tra J1 và U1.",
-    "ads1115_busy": "ADS1115 đang chuyển đổi. Chờ rồi đo lại.",
-    "ads1115_config": "Cấu hình ADC không khớp. Kiểm tra U1 tại 0x49.",
-}
+
+def _unique_fields(pairs):
+    # A repeated key would silently replace the first value in json.loads().
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return obj
 
 
 def _valid_adc(value):
     return type(value) is int and -32768 <= value <= 32767
 
 
-def _valid_opt_sample(sample):
-    if not isinstance(sample, dict):
-        return False
-    counts, voltage = sample.get("raw"), sample.get("voltage_v")
+def _valid_voltage(counts, voltage):
     return (
-        _valid_adc(counts)
-        and type(voltage) in (int, float)
+        type(voltage) in (int, float)
         and -4.096 <= voltage < 4.096
         and abs(voltage - counts * 0.000125) <= 1e-6
     )
 
 
+def _valid_opt_sample(sample):
+    if not isinstance(sample, dict) or "error" in sample:
+        return False
+    counts = sample.get("raw")
+    return _valid_adc(counts) and _valid_voltage(counts, sample.get("voltage_v"))
+
+
 def _valid_opt_stats(sample):
-    if not isinstance(sample, dict):
+    if not isinstance(sample, dict) or "error" in sample:
         return False
     low, high = sample.get("min_raw"), sample.get("max_raw")
     mean, sd = sample.get("mean_raw"), sample.get("stddev_raw")
-    voltage = sample.get("voltage_v")
     return (
         _valid_adc(low)
         and _valid_adc(high)
@@ -44,78 +44,51 @@ def _valid_opt_stats(sample):
         and low <= mean <= high
         and type(sd) in (int, float)
         and 0 <= sd <= high - low
-        and type(voltage) in (int, float)
-        and -4.096 <= voltage < 4.096
-        and abs(voltage - mean * 0.000125) <= 1e-6
-        and sample.get("over_2v") is (high > 16000)
+        and (sd == 0) == (low == high)
+        and _valid_voltage(mean, sample.get("voltage_v"))
     )
 
 
 def _voltage(sample):
-    voltage = sample["voltage_v"]
-    # A brief peak can exceed the test threshold even when the mean is low.
-    warning = " [> 2 V]" if voltage > 2 or sample.get("over_2v") is True else ""
-    return f"{voltage:.6f} V{warning}"
+    return f"{sample['voltage_v']:.6f} V"
+
+
+def _valid_led_config(event):
+    count, pins = event.get("led_count"), event.get("led_gpio")
+    return (
+        type(count) is int
+        and count == 2
+        and isinstance(pins, list)
+        and len(pins) == count
+        and all(type(pin) is int and 0 <= pin <= 255 for pin in pins)
+        and pins[0] != pins[1]
+    )
 
 
 def _valid_led_phase(event):
     phase = event.get("phase")
-    if type(phase) is not int or phase < 0:
+    if type(phase) is not int or phase not in (0, 1, 2):
         return False
-    expected = ("OFF", "OFF")
-    if phase:
-        expected = ("ON", "OFF") if phase % 2 else ("OFF", "ON")
-    return (
-        (event.get("led1"), event.get("led2")) == expected
-        and event.get("gpio_ok", True) is True
-        and event.get("all_off", phase == 0) is (phase == 0)
-    )
+    expected = (("OFF", "OFF"), ("ON", "OFF"), ("OFF", "ON"))[phase]
+    return (event.get("led1"), event.get("led2")) == expected and event.get(
+        "all_off"
+    ) is (phase == 0)
 
 
 def _format_opt101(event, fallback):
-    uptime, phase = event.get("uptime_ms"), event.get("phase")
-    if type(uptime) is not int or uptime < 0 or not _valid_led_phase(event):
+    if not _valid_led_phase(event) or not _valid_opt_sample(event):
         return fallback
 
+    uptime, phase = event["uptime_ms"], event["phase"]
     led1, led2 = event["led1"], event["led2"]
-    cycle = f"CHU KỲ {phase} | " if phase else ""
-    prefix = f"[{uptime} ms] {cycle}LED1={led1}, LED2={led2} | "
-    if "error" in event:
-        error = event["error"]
-        if (
-            not isinstance(error, str)
-            or error not in _OPT_ERRORS
-            or "raw" in event
-            or "voltage_v" in event
-        ):
-            return fallback
-        message = _OPT_ERRORS[error]
-        if "ads_config" in event:
-            config = event["ads_config"]
-            if (
-                error not in ("ads1115_config", "ads1115_busy")
-                or not isinstance(config, str)
-                or not re.fullmatch(r"0x[0-9A-F]{4}", config)
-            ):
-                return fallback
-            message = f"CONFIG={config} | {message}"
-            if error == "ads1115_config":
-                message += " Gõ adsregs để xem các thanh ghi."
-        return prefix + message + "\n"
-
-    if not _valid_opt_sample(event):
-        return fallback
+    label = f"PHA {phase} | " if phase else ""
+    prefix = f"[{uptime} ms] {label}LED1={led1}, LED2={led2} | "
     return f"{prefix}OPT101={_voltage(event)} | ADC={event['raw']}\n"
 
 
 def _format_capture(event, fallback):
-    uptime = event.get("uptime_ms")
-    if (
-        "error" in event
-        or event.get("all_off") is not True
-        or type(uptime) is not int
-        or uptime < 0
-    ):
+    uptime = event["uptime_ms"]
+    if event.get("all_off") is not True:
         return fallback
     kind = event["type"]
     averaged = kind != "opt_measure"
@@ -135,32 +108,45 @@ def _format_capture(event, fallback):
             f"Chẩn đoán (mã ADC) | A0={a0['min_raw']}…{a0['max_raw']} | A2={a2} | A3={a3}\n"
         )
 
+    if not _valid_led_config(event):
+        return fallback
     valid = _valid_opt_stats if averaged else _valid_opt_sample
 
     def detail(sample):
-        return f"SD={sample['stddev_raw']:.2f} mã ADC" if averaged else f"ADC={sample['raw']}"
+        return (
+            f"SD={sample['stddev_raw']:.2f} mã ADC"
+            if averaged
+            else f"ADC={sample['raw']}"
+        )
 
     dark = event.get("dark")
     if not valid(dark):
         return fallback
     background = dark["voltage_v"]
     lines = [f"[{uptime} ms] OPT101 | {summary}Nền={_voltage(dark)} | {detail(dark)}"]
-    for key, label in (("led1", "LED1 (J8)"), ("led2", "LED2 (J9)")):
+    for key, label in (("led1", "LED1"), ("led2", "LED2")):
         sample = event.get(key)
         if not valid(sample):
             return fallback
         voltage, delta = sample["voltage_v"], sample.get("delta_v")
         # Allow rounding at the displayed precision when checking the supplied delta.
         expected = voltage - background
-        if type(delta) not in (int, float) or not expected - 1e-6 <= delta <= expected + 1e-6:
+        if (
+            type(delta) not in (int, float)
+            or not expected - 1e-6 <= delta <= expected + 1e-6
+        ):
             return fallback
-        lines.append(f"{label}={_voltage(sample)} | Trừ nền={delta:+.6f} V | {detail(sample)}")
+        lines.append(
+            f"{label}={_voltage(sample)} | Trừ nền={delta:+.6f} V | {detail(sample)}"
+        )
     return "\n".join(lines) + "\n"
 
 
 class LedStatus(DeviceMonitorFilterBase):
     NAME = "led_status"
+    MAX_LINE = 2048  # Longer lines pass through untouched, including across reads.
     _pending = ""
+    _passthrough = False
 
     def set_running_terminal(self, terminal):
         # PlatformIO attaches this same filter to both TX and RX.
@@ -168,6 +154,7 @@ class LedStatus(DeviceMonitorFilterBase):
             return
         super().set_running_terminal(terminal)
         self._pending = ""
+        self._passthrough = False
         terminal.serial.write(b"ledstatus\n")
 
     def tx(self, text):
@@ -186,46 +173,76 @@ class LedStatus(DeviceMonitorFilterBase):
             elif char == "\t" or char.isprintable():
                 edited.append(char)
             else:
-                return text  # Leave unsupported control sequences for the MCU to reject.
+                # Leave unsupported control sequences for the MCU to reject.
+                return text
         return "".join(edited).strip(" \t") + "\n"
 
     def rx(self, text):
         # One USB read may contain a partial line or several reports.
         lines = (self._pending + text).split("\n")
         self._pending = lines.pop()
-        return "".join(self._format(line) for line in lines)
+        output = []
+        for line in lines:
+            if self._passthrough or len(line) > self.MAX_LINE:
+                output.append(line + "\n")
+            else:
+                output.append(self._format(line))
+            self._passthrough = False
+        if self._passthrough or len(self._pending) > self.MAX_LINE:
+            output.append(self._pending)
+            self._pending = ""
+            self._passthrough = True
+        return "".join(output)
 
     @staticmethod
     def _format(line):
         raw = line + "\n"
         try:
-            event = json.loads(line)
-        except ValueError:
+            event = json.loads(line, object_pairs_hook=_unique_fields)
+        except (ValueError, RecursionError):
             return raw
-        if not isinstance(event, dict):
+        if not isinstance(event, dict) or "error" in event:
+            return raw
+        if "gpio_ok" in event and event["gpio_ok"] is not True:
+            return raw
+        uptime = event.get("uptime_ms")
+        if type(uptime) is not int or not 0 <= uptime <= 0xFFFFFFFF:
             return raw
         if event.get("type") == "opt101":
             return _format_opt101(event, raw)
         if event.get("type") in ("opt_measure", "opt_avg", "ads1115"):
             return _format_capture(event, raw)
-        if event.get("type") != "led_test" or "error" in event:
-            return raw
-
-        if not _valid_led_phase(event):
+        if (
+            event.get("type") != "led_test"
+            or not _valid_led_phase(event)
+            or not _valid_led_config(event)
+            or "gpio_ok" not in event
+        ):
             return raw
         led1, led2 = event["led1"], event["led2"]
         state = event.get("state")
         phase = event["phase"]
-        if (state == "running") != (phase > 0):
+        active, duration, cycles = (
+            event.get("active_gpio"),
+            event.get("on_ms"),
+            event.get("cycles"),
+        )
+        if (
+            (state == "running") != (phase > 0)
+            or type(active) is not int
+            or active != (event["led_gpio"][phase - 1] if phase else -1)
+            or type(duration) is not int
+            or duration <= 0
+            or type(cycles) is not int
+            or cycles != 1
+        ):
             return raw
         if state == "running":
-            heading = f"CHU KỲ {phase}:\n"
+            heading = f"PHA {phase}\n"
         elif state == "watching":
             heading = "OPT101 mỗi giây\n"
         elif state == "idle":
             heading = ""
-        elif state == "done":
-            heading = "KẾT THÚC\n"
         elif state == "stopped":
             heading = "ĐÃ DỪNG\n"
         else:

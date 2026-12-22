@@ -1,0 +1,6 @@
+**
+!platformio.ini
+!firmware/
+!scripts/build_firmware.py
+**/__pycache__/
+**/*.py[cod]

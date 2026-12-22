@@ -6,8 +6,6 @@
     },
     "core": "esp32",
     "extra_flags": [
-      "-DARDUINO_M5Stack_ATOMS3",
-      "-DARDUINO_USB_MODE=1",
       "-DARDUINO_RUNNING_CORE=1",
       "-DARDUINO_EVENT_RUNNING_CORE=1"
     ],
@@ -21,7 +19,7 @@
       ]
     ],
     "mcu": "esp32s3",
-    "variant": "m5stack_atoms3"
+    "variant": "esp32s3"
   },
   "connectivity": [
     "bluetooth",
@@ -34,7 +32,7 @@
     "arduino",
     "espidf"
   ],
-  "name": "Yolo_Uno_S3",
+  "name": "Yolo UNO (ESP32-S3, 8 MB build profile)",
   "upload": {
     "flash_size": "8MB",
     "maximum_ram_size": 327680,
@@ -42,6 +40,6 @@
     "require_upload_port": true,
     "speed": 115200
   },
-  "url": "https://www.espressif.com/en/products/socs/esp32s3",
-  "vendor": "Espressif"
+  "url": "https://ohstem.vn/san-pham/yolo-uno/",
+  "vendor": "OhStem"
 }

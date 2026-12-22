@@ -1,26 +1,10 @@
 #pragma once
 
 #include "app/acquisition.h"
-#include "app/led_controller.h"
 #include "drivers/ads1115.h"
+#include "drivers/tsl2591.h"
 
 namespace nir {
-
-enum class Command : uint8_t {
-    Start,
-    Stop,
-    Watch,
-    LedStatus,
-    Opt101,
-    OptMeasure,
-    OptAverage,
-    Diagnose,
-    Registers,
-    Scan,
-    Status,
-    Measure,
-    Unknown
-};
 
 struct BootInfo {
     bool busReady;
@@ -32,30 +16,30 @@ struct LedStatus {
     bool led1On;
     bool led2On;
     int activePin;
-    uint64_t phase;
+    uint8_t phase;
 
     bool allOff() const { return !led1On && !led2On; }
 };
 
-// One bounded, value-initialized reply per command. Only consume the selected
-// payload on success. No JSON, heap allocation or transport in the application.
 struct Reply {
     Command command;
     uint32_t uptimeMs;
     const char *error;
     LedStatus leds;
     BootInfo boot;
-    Devices devices;
+    bool ads1115Ack;
+    float temperatureC;
+    tsl2591::Ambient ambient;
     BusScan scan;
     ads1115::Registers registers;
     Opt101Reading sample;
     Opt101Frame optical;
     Opt101AvgFrame average;
     AdsDiagnostic diagnostic;
-    Frame frame;
 };
 
+// False defers the response to pollCapture(). Stop drops any pending group.
+bool execute(Command command, BootInfo boot, Reply &reply);
 LedStatus ledStatus();
-Reply execute(Command command, BootInfo boot);
 
 } // namespace nir

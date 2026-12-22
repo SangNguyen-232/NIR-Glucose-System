@@ -1,7 +1,5 @@
-# Keep the byte-level input, code and result hashes identical on every OS.
 * text=auto eol=lf
 *.npz binary
 *.png binary
 *.pdf binary
-# This pinned source is the original CRLF download.
-/ml/data/reference/source_readme.txt -text
+/reference/ml/data/reference/source_readme.txt -text

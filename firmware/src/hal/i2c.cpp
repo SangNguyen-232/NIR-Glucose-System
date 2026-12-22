@@ -1,5 +1,5 @@
 #include "hal/i2c.h"
-#include "board/yolo_uno.h"
+#include "config/yolo_uno.h"
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -38,40 +38,50 @@ uint8_t ping(uint8_t address)
     return Wire.endTransmission();
 }
 
-bool readBytes(uint8_t address, uint8_t reg, uint8_t *out, uint8_t length, bool sendStop)
+static bool readRegister(uint8_t address, uint8_t reg, uint8_t *data, uint8_t size, bool sendStop)
 {
-    if (!out || !length) return false;
     Wire.beginTransmission(address);
-    Wire.write(reg);
-    if (Wire.endTransmission(sendStop) != 0 || Wire.requestFrom(address, length) != length) return false;
-    for (uint8_t i = 0; i < length; ++i)
-        out[i] = Wire.read();
+    const bool selected = Wire.write(reg) == 1;
+    if (Wire.endTransmission(sendStop || !selected) != 0 || !selected) return false;
+    if (Wire.requestFrom(address, size) != size) return false;
+    for (uint8_t i = 0; i < size; ++i) {
+        const int byte = Wire.read();
+        if (byte < 0) return false;
+        data[i] = static_cast<uint8_t>(byte);
+    }
     return true;
+}
+
+bool readBytes(uint8_t address, uint8_t reg, uint8_t *data, uint8_t size)
+{
+    return readRegister(address, reg, data, size, false);
 }
 
 bool readWordBE(uint8_t address, uint8_t reg, uint16_t &value, bool sendStop)
 {
     uint8_t bytes[2];
-    if (!readBytes(address, reg, bytes, 2, sendStop)) return false;
-    value = (bytes[0] << 8) | bytes[1];
+    if (!readRegister(address, reg, bytes, sizeof(bytes), sendStop)) return false;
+    value = static_cast<uint16_t>((bytes[0] << 8) | bytes[1]);
     return true;
+}
+
+static bool writeRegister(uint8_t address, const uint8_t *bytes, size_t size)
+{
+    Wire.beginTransmission(address);
+    const size_t written = Wire.write(bytes, size);
+    return Wire.endTransmission() == 0 && written == size;
 }
 
 bool writeByte(uint8_t address, uint8_t reg, uint8_t value)
 {
-    Wire.beginTransmission(address);
-    Wire.write(reg);
-    Wire.write(value);
-    return Wire.endTransmission() == 0;
+    const uint8_t bytes[] = {reg, value};
+    return writeRegister(address, bytes, sizeof(bytes));
 }
 
 bool writeWordBE(uint8_t address, uint8_t reg, uint16_t value)
 {
-    Wire.beginTransmission(address);
-    Wire.write(reg);
-    Wire.write(static_cast<uint8_t>(value >> 8));
-    Wire.write(static_cast<uint8_t>(value));
-    return Wire.endTransmission() == 0;
+    const uint8_t bytes[] = {reg, static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
+    return writeRegister(address, bytes, sizeof(bytes));
 }
 
 } // namespace hal

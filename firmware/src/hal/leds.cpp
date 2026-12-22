@@ -1,5 +1,5 @@
 #include "hal/leds.h"
-#include "board/yolo_uno.h"
+#include "config/yolo_uno.h"
 
 #include <Arduino.h>
 

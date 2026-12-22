@@ -1,13 +1,12 @@
 #include "app/acquisition.h"
+#include "app/commands.h"
 #include "app/led_controller.h"
+#include "config/app_config.h"
 #include "drivers/ads1115.h"
-#include "drivers/tmp117.h"
 #include "drivers/tsl2591.h"
 #include "hal/clock.h"
 #include "hal/i2c.h"
 #include "hal/leds.h"
-
-#include <math.h>
 
 namespace nir {
 
@@ -17,141 +16,139 @@ bool begin()
     return hal::beginI2c();
 }
 
-Devices probe()
-{
-    return {hal::ping(adsAddress) == 0, tmp117::present(), tsl2591::present()};
-}
-
 const char *scanBus(BusScan &scan)
 {
-    // Only probe ADS1115 address options and the other devices on J1.
-    constexpr uint8_t candidates[] = {adsAddress, tmpAddress, 0x4A, 0x4B, tslAddress};
-    static_assert(sizeof(candidates) == sizeof(scan.addresses), "Incorrect scan capacity");
+    constexpr uint8_t candidates[] = {tslAddress, tmpAddress, adsAddress, 0x4A, 0x4B};
+    static_assert(sizeof(candidates) <= sizeof(scan.addresses), "Scan buffer too small");
     scan = {hal::sdaHigh(), hal::sclHigh(), {}, 0};
-    if (activeLedPhase() || !hal::ledsOff()) return "led_test_busy";
     if (const char *error = hal::i2cLineError()) return error;
     for (uint8_t address : candidates) {
         const uint8_t result = hal::ping(address);
         if (result == 0)
             scan.addresses[scan.count++] = address;
-        else if (result != 2)
-            return result == 5 ? "i2c_timeout" : "i2c_bus";
+        else if (const char *error = hal::probeError(result))
+            return error;
     }
     return nullptr;
+}
+
+const char *readOpt101(Opt101Reading &reading, uint16_t &observedConfig)
+{
+    if (const char *error = checkLedOutputs()) return error;
+    if (schedule().settling(hal::nowMs())) return "led_settling";
+    const char *adcError = ads1115::readInput(0, reading.raw, &observedConfig);
+    if (const char *error = checkLedOutputs()) return error;
+    if (adcError && schedule().streaming()) {
+        if (const char *fault = stopStream()) return fault;
+    }
+    return adcError;
 }
 
 namespace {
-constexpr uint16_t settleMs = 5; // Initial bench setting, still to be measured.
 
-bool lightMatches(int ledIndex)
+CapturePlan plan;
+Samples samples;
+Reply frame;
+uint32_t phaseStart;
+bool pendingEnable;
+
+bool pinsMatch()
 {
-    return ledIndex < 0 ? hal::ledsOff() : hal::channelMatchesPins(ledIndex);
+    return plan.phase() ? hal::channelMatchesPins(plan.phase() - 1) : hal::ledsOff();
 }
 
-const char *readPair(Reading &reading, int ledIndex)
+bool finish(Reply &out, const char *error)
 {
-    const char *failure = ledIndex < 0 ? "ads1115_dark" : "ads1115_lit";
-    if (!ads1115::convert(0, reading.opt101)) return failure;
-    if (!lightMatches(ledIndex)) return gpioFault();
-    return ads1115::convert(1, reading.reference) ? nullptr : failure;
+    plan.cancel();
+    if (!hal::disableLeds()) error = gpioFault();
+    frame.error = error;
+    frame.leds = ledStatus();
+    out = frame;
+    return true;
 }
 
-// The caller supplies a fixed group size (8 or 100). Keep fractional counts
-// and form the variance numerator exactly, even at the limits of int16_t.
-static_assert(optAverageSamples >= 2 && diagnosticSamples >= 2, "Sample SD requires at least two readings");
-const char *readOptStats(Opt101Stats &stats, uint8_t count, int ledIndex)
+template <typename Sample> Sample &group(OpticalFrame<Sample> &values, uint8_t phase)
 {
-    int64_t sum = 0, squares = 0;
-    int16_t lowest = INT16_MAX, highest = INT16_MIN;
-    for (uint8_t i = 0; i < count; ++i) {
-        int16_t raw;
-        const char *error = ads1115::readInput(0, raw);
-        if (!lightMatches(ledIndex)) return gpioFault();
-        if (error) return error;
-        if (raw < lowest) lowest = raw;
-        if (raw > highest) highest = raw;
-        sum += raw;
-        squares += static_cast<int64_t>(raw) * raw;
-    }
-    const double variance = static_cast<double>(count * squares - sum * sum) / (count * (count - 1));
-    stats = {static_cast<double>(sum) / count, sqrt(variance), lowest, highest};
-    return nullptr;
-}
-
-// Use the same break-before-make and readback checks for every dark/J8/J9 sequence.
-template <typename FrameType, typename Read>
-const char *captureChannels(FrameType &frame, uint32_t settle, Read read)
-{
-    if (currentLedState() == LedState::Running) return "led_test_busy";
-    if (!hal::ledsOff()) return gpioFault();
-    hal::waitMs(settle);
-    if (!hal::ledsOff()) return gpioFault();
-    const char *darkError = read(frame.dark, -1);
-    if (!hal::ledsOff()) return gpioFault();
-    if (darkError) return darkError;
-    for (uint8_t i = 0; i < ledCount; ++i) {
-        if (!hal::enableChannel(i)) return gpioFault();
-        hal::waitMs(settle);
-        if (!hal::channelMatchesPins(i)) return gpioFault();
-        const char *error = read(frame.lit[i], i);
-        const bool valid = hal::channelMatchesPins(i);
-        const bool off = hal::disableLeds();
-        if (!valid || !off) return gpioFault();
-        if (error) return error;
-    }
-    return nullptr;
+    return phase ? values.lit[phase - 1] : values.dark;
 }
 
 } // namespace
 
-const char *readOpt101(Opt101Reading &reading, uint16_t *observedConfig)
+bool capturing()
 {
-    if (const char *error = checkLedOutputs()) return error;
-    const char *adcError = ads1115::readInput(0, reading.raw, observedConfig);
-    if (const char *error = checkLedOutputs()) return error;
-    return adcError;
+    return plan.active();
 }
 
-const char *diagnoseAds1115(AdsDiagnostic &result)
+const char *startCapture(const Reply &request)
 {
-    if (currentLedState() == LedState::Running) return "led_test_busy";
-    if (!hal::ledsOff()) return gpioFault();
-    hal::waitMs(optSettleMs);
-    if (const char *error = readOptStats(result.a0, diagnosticSamples, -1)) return error;
-    if (const char *error = ads1115::readInput(2, result.a2Raw)) return error;
-    if (const char *error = ads1115::readInput(3, result.a3Raw)) return error;
-    return hal::ledsOff() ? nullptr : gpioFault();
+    if (request.command == Command::Tsl2591) {
+        if (const char *error = tsl2591::startAmbient()) return error;
+    }
+    frame = request;
+    samples = Samples{};
+    pendingEnable = false;
+    plan.begin(request.command);
+    phaseStart = hal::nowMs();
+    return nullptr;
 }
 
-const char *captureOpt101(Opt101Frame &frame)
+const char *cancelCapture()
 {
-    // captureChannels controls and verifies its own temporary dark/J8/J9 sequence.
-    return captureChannels(frame, optSettleMs,
-                           [](Opt101Reading &reading, int) { return ads1115::readInput(0, reading.raw); });
+    const bool ambient = plan.active() && frame.command == Command::Tsl2591;
+    plan.cancel();
+    const char *fault = stopStream();
+    const char *error = ambient ? tsl2591::disable() : nullptr;
+    return fault ? fault : error;
 }
 
-const char *captureOpt101(Opt101AvgFrame &frame)
+bool pollCapture(Reply &out)
 {
-    return captureChannels(frame, optSettleMs, [](Opt101Stats &stats, int ledIndex) {
-        return readOptStats(stats, optAverageSamples, ledIndex);
-    });
-}
+    if (!plan.active()) return false;
+    if (frame.command == Command::Tsl2591) {
+        const char *fault = checkLedOutputs();
+        if (!fault && hal::nowMs() - phaseStart < tsl2591::readAfterMs) return false;
+        const char *error = fault ? fault : tsl2591::readAmbient(frame.ambient);
+        if (const char *failure = tsl2591::disable()) error = failure;
+        if (const char *failure = checkLedOutputs()) error = failure;
+        return finish(out, error);
+    }
+    // Return to the USB loop after the previous conversion before asserting
+    // the next output. A pending Stop or disconnect can cancel in between.
+    if (pendingEnable) {
+        if (!hal::enableChannel(plan.phase() - 1)) return finish(out, gpioFault());
+        phaseStart = hal::nowMs();
+        pendingEnable = false;
+        return false;
+    }
+    if (!pinsMatch()) return finish(out, gpioFault());
+    if (hal::nowMs() - phaseStart < optSettleMs) return false;
 
-const char *capture(Frame &frame)
-{
-    if (currentLedState() == LedState::Running) return "led_test_busy";
-    if (!hal::ledsOff()) return gpioFault();
-    // Check the TMP117 identity before writing ADC configuration: the old
-    // proposal exchanged the addresses of these two parts.
-    const Devices devices = probe();
-    if (!devices.ads1115Ack) return "ads1115_missing";
-    if (!devices.tmp117) return "tmp117_id";
-    if (!devices.tsl2591) return "tsl2591_id";
-    if (!tsl2591::readAmbient(frame.ch0, frame.ch1)) return "tsl2591_read";
-    if (!tmp117::readTemperature(frame.temperatureC)) return "tmp117_read";
-    if (!hal::ledsOff()) return gpioFault();
-    if (ads1115::checkReady()) return "ads1115_dark";
-    return captureChannels(frame, settleMs, readPair);
+    const uint8_t input = plan.input();
+    const uint8_t phase = plan.phase();
+    int16_t raw;
+    const char *error = ads1115::readInput(input, raw);
+    if (!pinsMatch()) return finish(out, gpioFault());
+    if (error) return finish(out, error);
+
+    if (input == 2)
+        frame.diagnostic.a2Raw = raw;
+    else if (input == 3)
+        frame.diagnostic.a3Raw = raw;
+    else if (frame.command == Command::OptMeasure)
+        group(frame.optical, phase).raw = raw;
+    else if (!samples.add(raw))
+        return finish(out, "sample_count");
+
+    if (!plan.advance()) return false;
+    if (!hal::disableLeds()) return finish(out, gpioFault());
+    if (!input && frame.command != Command::OptMeasure) {
+        auto &stats = frame.command == Command::Diagnose ? frame.diagnostic.a0 : group(frame.average, phase);
+        if (!samples.summarize(stats)) return finish(out, "sample_count");
+        samples = Samples{};
+    }
+    if (!plan.active()) return finish(out, nullptr);
+    pendingEnable = plan.phase() != 0;
+    return false;
 }
 
 } // namespace nir

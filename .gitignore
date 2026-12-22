@@ -1,12 +1,23 @@
-# PlatformIO and editor build/cache artifacts
-build/
-dist/
-.pio/
+# PlatformIO and local build outputs
+/build/
+/dist/
+/out/
+/.pio/
 /compile_commands.json
+*.o
+*.obj
+*.elf
+*.bin
+*.hex
+*.map
+*.d
+
+# Editor metadata (keep shared recommendations)
 .vscode/.browse.c_cpp.db*
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch/
+.idea/
 
 # Python environments and caches
 .venv/
@@ -15,17 +26,46 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.mypy_cache/
 .ruff_cache/
 .mplconfig/
 
-# Local acquisitions, raw downloads and temporary study outputs
-.env*
+# Local test and coverage reports
+.coverage
+.coverage.*
+/coverage.xml
+/htmlcov/
+/pytest.xml
+/junit.xml
+
+# Local configuration and credentials
+.env
+.env.*
+.env-*
+.envrc
 !.env.example
-local/
-ml/data/raw/
-ml/results/prediction_demo.csv
-ml/results/.study-*/
+!.env.sample
+!.env.template
+!.env.*.example
+
+# Local acquisitions, raw downloads and temporary study outputs
+/local/
+/reference/ml/data/raw/
+/reference/ml/results/
+/reference/local/
+/reference/build/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*.bak
+*.old
+*.orig
+*.swp
+*~
 
 # OS metadata
 .DS_Store
 Thumbs.db
+desktop.ini

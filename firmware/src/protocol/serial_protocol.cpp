@@ -1,27 +1,11 @@
 #include "protocol/serial_protocol.h"
-#include <Arduino.h>
-#include <ArduinoJson.h>
+#include "config/app_config.h"
+#include "config/yolo_uno.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
 namespace serial_protocol {
-
-static void sendReport(const JsonDocument &doc)
-{
-    if (doc.overflowed()) {
-        Serial.println(F("{\"error\":\"json_memory\"}"));
-        return;
-    }
-    serializeJson(doc, Serial);
-    Serial.println();
-}
-
-static void addReading(JsonObject out, const nir::Reading &reading)
-{
-    out["opt101"] = reading.opt101;
-    out["reference"] = reading.reference;
-}
 
 static void addLedConfig(JsonDocument &doc)
 {
@@ -44,7 +28,7 @@ static void addLedReport(JsonDocument &doc, const nir::LedStatus &status)
     addLedStatus(doc, status);
     addLedConfig(doc);
     doc["on_ms"] = nir::ledOnMs;
-    doc["cycles"] = 0; // No cycle limit.
+    doc["cycles"] = 1;
     doc["phase"] = status.phase;
     doc["active_gpio"] = status.activePin;
     doc["gpio_ok"] = state != nir::LedState::Fault;
@@ -60,14 +44,6 @@ static void addLedReport(JsonDocument &doc, const nir::LedStatus &status)
     }
 }
 
-void reportLedStatus(const nir::LedStatus &status)
-{
-    JsonDocument doc;
-    doc["uptime_ms"] = millis();
-    addLedReport(doc, status);
-    sendReport(doc);
-}
-
 static void addOptReading(JsonObject out, const nir::Opt101Reading &reading)
 {
     out["raw"] = reading.raw;
@@ -81,11 +57,11 @@ static void addOptReading(JsonObject out, const nir::Opt101Stats &stats)
     out["min_raw"] = stats.minRaw;
     out["max_raw"] = stats.maxRaw;
     out["stddev_raw"] = stats.stddevRaw;
-    out["over_2v"] = stats.over2V();
 }
 
 template <typename Sample> static void addOptFrame(JsonDocument &doc, const nir::OpticalFrame<Sample> &frame)
 {
+    addLedConfig(doc);
     addOptReading(doc["dark"].to<JsonObject>(), frame.dark);
     for (uint8_t i = 0; i < nir::ledCount; ++i) {
         JsonObject lit = doc[i == 0 ? "led1" : "led2"].to<JsonObject>();
@@ -132,24 +108,24 @@ nir::Command parse(const char *command)
     using nir::Command;
     if (strcasecmp(command, "Stop") == 0) return Command::Stop;
     if (strcasecmp(command, "optwatch") == 0) return Command::Watch;
-    if (strcasecmp(command, "Start") == 0 || strcmp(command, "ledtest") == 0) return Command::Start;
-    if (strcmp(command, "ledstatus") == 0) return Command::LedStatus;
+    if (strcasecmp(command, "Start") == 0 || strcasecmp(command, "ledtest") == 0) return Command::Start;
+    if (strcasecmp(command, "ledstatus") == 0) return Command::LedStatus;
     if (strcasecmp(command, "opt101") == 0) return Command::Opt101;
     if (strcasecmp(command, "optmeasure") == 0) return Command::OptMeasure;
     if (strcasecmp(command, "optavg") == 0) return Command::OptAverage;
     if (strcasecmp(command, "ads1115") == 0) return Command::Diagnose;
     if (strcasecmp(command, "adsregs") == 0) return Command::Registers;
-    if (strcmp(command, "scan") == 0) return Command::Scan;
-    if (strcmp(command, "status") == 0) return Command::Status;
-    if (strcmp(command, "measure") == 0) return Command::Measure;
+    if (strcasecmp(command, "tmp117") == 0) return Command::Tmp117;
+    if (strcasecmp(command, "tsl2591") == 0) return Command::Tsl2591;
+    if (strcasecmp(command, "scan") == 0) return Command::Scan;
+    if (strcasecmp(command, "status") == 0) return Command::Status;
     return Command::Unknown;
 }
 
-void send(const nir::Reply &reply)
+void encode(const nir::Reply &reply, JsonDocument &doc)
 {
     using nir::Command;
-    JsonDocument doc;
-    char temperature[16];
+    doc.clear();
     doc["uptime_ms"] = reply.uptimeMs;
     if (reply.error) doc["error"] = reply.error;
     switch (reply.command) {
@@ -165,7 +141,7 @@ void send(const nir::Reply &reply)
             break;
         case Command::OptAverage:
             doc["type"] = "opt_avg";
-            doc["samples"] = nir::optAverageSamples;
+            if (!reply.error) doc["samples"] = nir::optAverageSamples;
             doc["all_off"] = reply.leds.allOff();
             if (!reply.error) addOptFrame(doc, reply.average);
             break;
@@ -177,6 +153,23 @@ void send(const nir::Reply &reply)
                 addOptReading(doc["a0"].to<JsonObject>(), reply.diagnostic.a0);
                 doc["a2_raw"] = reply.diagnostic.a2Raw;
                 doc["a3_raw"] = reply.diagnostic.a3Raw;
+            }
+            break;
+        case Command::Tmp117:
+            doc["type"] = "tmp117";
+            if (!reply.error) {
+                // Preserve every 1/128 degree step through JSON serialization.
+                char temperature[16];
+                snprintf(temperature, sizeof(temperature), "%.7f", static_cast<double>(reply.temperatureC));
+                doc["temperature_c"] = serialized(temperature);
+            }
+            break;
+        case Command::Tsl2591:
+            doc["type"] = "tsl2591";
+            doc["all_off"] = reply.leds.allOff();
+            if (!reply.error) {
+                doc["ambient_ch0"] = reply.ambient.ch0;
+                doc["ambient_ch1"] = reply.ambient.ch1;
             }
             break;
         case Command::Registers: {
@@ -193,39 +186,20 @@ void send(const nir::Reply &reply)
             break;
         }
         case Command::Scan:
-            if (reply.boot.busReady && (!reply.error || strcmp(reply.error, "led_test_busy") != 0))
-                addScan(doc, reply.scan);
+            if (!reply.error) addScan(doc, reply.scan);
             break;
         case Command::Status:
             if (reply.error) break;
             doc["type"] = "status";
             addLedStatus(doc, reply.leds);
             doc["boot_blinks"] = reply.boot.blinks;
-            doc["ads1115_ack"] = reply.devices.ads1115Ack;
-            doc["tmp117"] = reply.devices.tmp117;
-            doc["tsl2591"] = reply.devices.tsl2591;
+            doc["ads1115_ack"] = reply.ads1115Ack;
             doc["sda_gpio"] = nir::sda;
             doc["scl_gpio"] = nir::scl;
             addLedConfig(doc);
             break;
-        case Command::Measure: {
-            if (reply.error) break;
-            const auto &frame = reply.frame;
-            doc["type"] = "nir_raw";
-            addLedConfig(doc);
-            // Seven decimal places preserve every 1/128 degree TMP117 step.
-            snprintf(temperature, sizeof(temperature), "%.7f", static_cast<double>(frame.temperatureC));
-            doc["temperature_c"] = serialized(temperature);
-            doc["ambient_ch0"] = frame.ch0;
-            doc["ambient_ch1"] = frame.ch1;
-            addReading(doc["dark"].to<JsonObject>(), frame.dark);
-            addReading(doc["led1_940"].to<JsonObject>(), frame.lit[0]);
-            addReading(doc["led2_850"].to<JsonObject>(), frame.lit[1]);
-            break;
-        }
         case Command::Unknown: break;
     }
-    sendReport(doc);
 }
 
 } // namespace serial_protocol

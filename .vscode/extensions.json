@@ -1,12 +1,14 @@
 {
-  "recommendations": [
-    "platformio.platformio-ide",
-    "ms-python.python",
-    "charliermarsh.ruff",
-    "editorconfig.editorconfig"
-  ],
-  "unwantedRecommendations": [
-    "ms-vscode.cpptools-extension-pack",
-    "pioarduino.pioarduino-ide"
-  ]
+    // See http://go.microsoft.com/fwlink/?LinkId=827846
+    // for the documentation about the extensions.json format
+    "recommendations": [
+        "charliermarsh.ruff",
+        "editorconfig.editorconfig",
+        "ms-python.python",
+        "platformio.platformio-ide"
+    ],
+    "unwantedRecommendations": [
+        "ms-vscode.cpptools-extension-pack",
+        "pioarduino.pioarduino-ide"
+    ]
 }

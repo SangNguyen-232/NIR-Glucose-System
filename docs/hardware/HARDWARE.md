@@ -1,86 +1,57 @@
-# Phần cứng, datasheet và giới hạn chuyển giao
+# Đối chiếu firmware với thiết kế NIR
 
-Ngày kiểm tra nguồn: **30/10/2026**. Các URL, thông số và caveat dùng bởi chương trình nằm tại `ml/config/study.json` (mục `hardware`); tài liệu dưới đây bổ sung giải thích và vị trí nguồn. Đây là nghiên cứu tính khả thi trên cấu hình trong Proposal, chưa phải kết quả thử nghiệm thiết bị. Các công thức phân tích bên dưới không tạo tín hiệu thu nhận, bộ lọc hoặc quy tắc loại mẫu.
+**Chưa có PCB thật để kiểm thử.** Bảng dưới ghi các kết nối trên bản vẽ và chân mà phần mềm dự định điều khiển. Tên mạng trong KiCad xác định đường nối bên trong PCB. Để xác nhận dây từ Yolo UNO tới từng chân cần đo thông mạch trên bộ cáp thực tế.
 
-## Tài liệu và mã của mạch NIR
+## Giao diện đang triển khai
 
-| Cần kiểm tra | Tài liệu hoặc mã nguồn |
-| --- | --- |
-| Thiết kế mạch và đầu nối | [Báo cáo mạch](Report.pdf) và [sơ đồ kết nối Yolo UNO – NIR](So-do-ket-noi-Yolo-UNO-NIR.pdf) |
-| Khởi động, GPIO và địa chỉ I²C | [Khởi động bo](../../firmware/src/board/startup.cpp), [cấu hình Yolo UNO](../../firmware/include/board/yolo_uno.h) và [bus I²C](../../firmware/src/hal/i2c.cpp) |
-| Giao tiếp từng cảm biến | [ADS1115](../../firmware/src/drivers/ads1115.cpp), [TMP117](../../firmware/src/drivers/tmp117.cpp), [TSL2591](../../firmware/src/drivers/tsl2591.cpp) |
-| Trình tự đo và trạng thái LED | [Thu mẫu](../../firmware/src/app/acquisition.cpp), [điều khiển LED](../../firmware/src/app/led_controller.cpp) và [giao thức Serial](../../firmware/src/protocol/serial_protocol.cpp) |
-| Điện áp nền ở A0 | [Đồ thị 681 mẫu OPT101](opt101-drift-681.html). Tệp HTML cần tải thư viện vẽ đồ thị qua mạng. |
+Đối chiếu [cấu hình bo](../../firmware/include/config/yolo_uno.h), [điều khiển GPIO](../../firmware/src/hal/leds.cpp) và [trình điều khiển ADS1115](../../firmware/src/drivers/ads1115.cpp) với `03_Linh_kien/Netlist.xml` và bảng chân ở Chương 6 của CO4041. Số sau dấu chấm là chân **đầu nối hoặc đế mô-đun**. [Sơ đồ đấu nối](So-do-ket-noi-Yolo-UNO-NIR.pdf) minh họa thứ tự dây dự kiến. Tên tệp cấu hình cũ ở chân trang PDF đã được thay bằng `yolo_uno.h` trong mã nguồn.
 
-Các tệp phần cứng được lưu riêng với [dữ liệu tham chiếu dùng cho hiệu chuẩn](../study/DATASET.md).
-
-## Cấu hình nền tảng
-
-**Khi đấu mạch NIR_Glucose_System, dùng [bảng chân và địa chỉ của firmware](../../firmware/README.md#đấu-dây-trước-khi-đo).** J5 lấy 5 V và GND từ Yolo UNO, J1 nối I2C4 và J2 nối D10–D9. Firmware thu hai kênh 940 và 850 nm vì J3 chưa nối. PCB dùng ADS1115 ở `0x49` với hai đầu vào AIN0 và AIN1, TMP117 ở `0x48`, TSL2591 ở `0x29` và các MOSFET AO3400A. Các thông số dưới đây mô tả cấu hình nghiên cứu theo Proposal.
-
-[Proposal gốc](../Proposal.md) đặt mục tiêu đo **truyền qua dung dịch trong cuvette** với ba LED 850/940/≈1050 nm → OPT101 → ADS1115 → Yolo UNO/ESP32-S3. TMP117 và TSL2591 cung cấp thông tin về điều kiện đo. Xem [phạm vi hiện hành](../SCOPE.md) để phân biệt các kênh nghiên cứu và cấu hình đang triển khai.
-
-## Những thông số đã xác minh
-
-| Mã và nguồn | Thông số dùng để đối chiếu | Giới hạn diễn giải |
+| Giao diện | Kết nối theo hồ sơ | Ý nghĩa đối với firmware |
 | --- | --- | --- |
-| H01 · [TSAL6200, Vishay 81010, rev. 2.4, tr. 1–2](https://www.vishay.com/docs/81010/tsal6200.pdf) | Đỉnh 940 nm, bề rộng phổ 30 nm, góc nửa cường độ ±17°. Dòng thuận tối đa 100 mA. | Công suất quang 40 mW và điện áp thuận 1,35 V là giá trị điển hình ở 100 mA với điều kiện xung trong tài liệu. Cần đo lại tại dòng làm việc. |
-| H02 · [VSLY5850, Vishay 83160, rev. 1.2, tr. 1–2](https://www.vishay.com/docs/83160/vsly5850.pdf) | Đỉnh điển hình 850 nm trong khoảng 840–870 nm, bề rộng phổ 30 nm, góc nửa cường độ **±3°**. Dòng tối đa 100 mA. | Proposal ghi khoảng ±18°. Kiểm tra lại hình học đường quang. Điện áp 1,65 V và công suất 55 mW điển hình được công bố ở 100 mA. |
-| H03 · [OPT101, TI SBBS002B, mục 6.3–6.8](https://www.ti.com/lit/ds/symlink/opt101.pdf) | Nguồn 2,7–36 V, hồi tiếp 1 MΩ. Offset 5–10 mV, điển hình 7,5 mV. Bảng 6.5 ghi mức ra cao tối thiểu VS−1,3 V và điển hình VS−1,15 V. | Đáp ứng 0,45 A/W chỉ ở 650 nm. Hình 1 chưa bảo đảm độ nhạy ở 1050 nm. Với nguồn 3,3 V, mức 2 V là mốc cảnh báo trong firmware. Ngưỡng bão hòa và băng thông thực cần đo lại theo tải và điều kiện nguồn, kể cả khi tài liệu nêu 14 kHz. |
-| H04 · [ADS1115, TI SBAS444E, mục 5.3, 6.1 và 7.3.3](https://www.ti.com/lit/ds/symlink/ads1115.pdf) | ADC 16 bit có dấu, 8–860 SPS, nguồn 2,0–5,5 V. Dòng điển hình 150 µA khi chuyển đổi liên tục. | Thang PGA xác định bước mã. Điện áp vận hành ở chân vào nằm trong GND…VDD, khác giới hạn tuyệt đối GND−0,3…VDD+0,3 V. Đo đơn cực dương dùng nửa dương của dải mã. |
-| H05 · [TMP117, TI SNOSD82D, tr. 1 và mục 7.4](https://www.ti.com/lit/ds/symlink/tmp117.pdf) | Sai số tối đa ±0,1 °C trong −20…50 °C, bước mã 0,0078125 °C. Nguồn tối thiểu 1,7 V trong −55…70 °C và 1,8 V cho toàn dải nhiệt. | Dòng điển hình 3,5 µA ứng với chu kỳ 1 Hz. Để suy nhiệt độ dung dịch từ nhiệt độ chip cần kiểm tra tiếp xúc nhiệt và độ trễ. |
-| H06 · [TSL2591, ams OSRAM DS000338 v3-00, tr. 1, 6–7, 11 và 16](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf) | CH0 toàn phổ, CH1 hồng ngoại. Nguồn 2,7–3,6 V, dòng điển hình 275 µA ở 3 V, thời gian tích phân 100–600 ms. | Tốc độ tích phân không cho phép đo ánh sáng nền độc lập ở mỗi chuyển đổi ADC 860 SPS. Lux xấp xỉ đáp ứng mắt người. Vẫn cần xác nhận đáp ứng 850–1050 nm và vị trí cơ khí. |
-| H07–H08 · [ESP32-S3 v2.2, CPU/Memory](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf) và [Yolo UNO](https://ohstem.vn/san-pham/yolo-uno/) | Hai lõi LX7, tối đa 240 MHz, 512 KB SRAM nội và FPU đơn chính xác. [Cấu hình PlatformIO](../../firmware/boards/yolo_uno.json) chọn Flash 8 MB. | Trang OhStem từng ghi 16 MB trong mô tả và 4 MB ở danh sách kỹ thuật. Cần xác nhận Flash, chân GPIO và RAM còn khả dụng trên đúng phiên bản board. |
+| J1, I²C | J1.1 SCL tới U1.3, J1.2 SDA tới U1.4, J1.3 +3V3, J1.4 GND | SCL GPIO12, SDA GPIO11. R10 và R11 là hai vị trí kéo lên 4,7 kΩ, mặc định để trống (DNP). |
+| J2.1 | `LED1_EN` tới Q4, nhánh J8 có nhãn 940 nm | Kênh thứ nhất dùng GPIO18. |
+| J2.2 | `LED2_EN` tới Q5, nhánh J9 có nhãn 850 nm | Kênh thứ hai dùng GPIO21. |
+| J2.3, J2.4 và J5 | J2.3 để hở, J2.4 GND. J5.1 +5V cấp cho nhánh phát và qua R27 tới +5VA, J5.2 GND | Hai nguồn dùng chung GND. Mức GPIO chỉ cho biết trạng thái điều khiển. |
+| J4, OPT101 | J4.1 +3V3, J4.2/5/6 GND. J4.3 và J4.4 nối chung tại `OPT_OUT`, qua R28 (470 Ω) tới U1.7. C14 (100 nF) nối U1.7 xuống GND | Cả hai lượt chiếu sáng cùng đọc AIN0. Để kiểm tra đường thu cần đối chiếu điện áp ở hai phía R28. |
+| U1, ADS1115 | U1.1 và U1.5 (ADDR) nối +3V3, U1.2 GND, U1.6 (ALERT/RDY) để hở, U1.9 và U1.10 nối GND | Địa chỉ 7 bit `0x49`. Phần mềm đọc trạng thái chuyển đổi qua I²C. AIN2 và AIN3 là hai điểm kiểm tra gần 0 V theo thiết kế. |
+| J6, TMP117 (tùy chọn) | J6.1 +3V3, J6.2 GND, J6.3 SCL, J6.4 SDA | Lệnh `tmp117` dùng địa chỉ `0x48` khi ADD0 trên mô-đun nối GND. |
+| J7, TSL2591 (tùy chọn) | J7.1 +3V3, J7.2 GND, J7.3 SCL, J7.4 SDA | Lệnh `tsl2591` dùng địa chỉ `0x29`. |
 
-**Thang đo ADS1115.** Lệnh `measure` dùng ±2,048 V, tương ứng 62,5 µV/mã. Các lệnh kiểm tra OPT101 như `opt101` và `optavg` dùng ±4,096 V, tương ứng 125 µV/mã. Xem [hướng dẫn đọc dữ liệu](../../firmware/README.md#đọc-dữ-liệu) để chọn đúng thang theo từng lệnh.
+**Thứ tự chân J6 và J7 khác J1.** Cả ba đầu nối dùng chung bus I²C. Trước khi cấp nguồn, kiểm tra điện trở kéo lên và chân ADD0 của TMP117. Nối ADD0 lên +3V3 sẽ làm TMP117 trùng địa chỉ `0x49` với ADS1115. Lệnh `scan` chỉ cho biết địa chỉ có phản hồi, không phát hiện được hai thiết bị dùng chung địa chỉ.
 
-**H09–H10.** [Proposal](../Proposal.md) còn để ngỏ mã LED gần 1050 nm và mã ba N-MOSFET. Thiết kế KiCad ghi sáu AO3400A. Cần kiểm tra phổ phát, điện áp và công suất LED3, cùng `RDS(on)`, tổn hao và nhiệt của MOSFET tại điện áp gate thực tế. Chỉ biết `VGS(th)` chưa đủ để đánh giá khả năng dẫn ở 3,3 V. Phép tính `I²R = 0,1875 W` với 50 mA qua 75 Ω chỉ áp dụng cho giả thiết trong Proposal. Trên mạch hiện tại, R1–R3 là điện trở cảm biến dòng 100 Ω. Xem [kế hoạch đo trên mạch](HARDWARE_READINESS.md).
+Hai đường LED tác động mức thấp. R21 và R22 kéo lên +3V3. Nhãn cổng `D10-D9` trên J2 chưa đủ để suy ra thứ tự dây. Chỉ gán tên nhánh trên một bản ghi sau khi đối chiếu cáp và dòng qua R1, R2. Các bước sóng trong bảng là nhãn thiết kế. Hồ sơ chưa xác nhận mã LED được lắp hoặc phổ phát.
 
-## Từ phổ tham chiếu đến ba kênh LED
+## Những kết nối còn để ngỏ
 
-Giá trị phổ tại 850/940/1050 nm chỉ là **đặc trưng tham chiếu gần bước sóng**, không phải mẫu của ba LED thật. Tín hiệu kênh i về nguyên lý phụ thuộc tích phân:
+- J3.1 điều khiển `LED3_EN` cho J10. Sơ đồ ghi `LED3_NIR` và chưa chỉ định bước sóng. Firmware hai kênh không điều khiển chân này.
+- J11.2 đi qua R29 tới U1.8 (AIN1), với C13 xuống GND. Hồ sơ quy định lắp R26 khi dùng photodiode và bỏ R26 khi dùng OPT101 thứ hai. Chưa xác nhận cấu hình đầu thu tham chiếu.
 
-\[
-V_i-V_{\mathrm{offset}}\propto R_f\int E_i(\lambda)\, T(\lambda, c, T_s, l)\, R_{\mathrm{OPT}}(\lambda)\, d\lambda.
-\]
+## Kiểm tra trên tệp
 
-E là phổ phát và ghép quang, T là truyền qua theo nồng độ c, nhiệt độ mẫu Ts và chiều dài l; ROPT là đáp ứng detector. Đây là biểu thức kỹ thuật cho phép ghép quang–điện tuyến tính, không phải quan hệ hiệu chuẩn glucose đã biết. Thiếu E thực đo, đường quang và đáp ứng hệ thống thì không được tích phân bằng hệ số bịa đặt. Chọn ba giá trị phổ hữu ích để kiểm tra thuật toán với cùng số đầu vào dự kiến; không xác nhận khả năng phân biệt glucose bằng phần cứng.
+Thư mục hồ sơ là `../CO4041_Report/Minh_chung_phan_cung`, tính từ gốc `Project_CE`. Chạy [công cụ đối chiếu](../../tools/hardware/check_design.py) bằng Python 3.9 trở lên. Lệnh thứ hai so sánh thêm với bộ tệp KiCad gốc nếu có.
 
-Hiệu chuẩn hấp thụ quang thường dùng A10=log10(Iblank/Isample), nhưng phải biết quy ước log, mẫu blank, chiều dài cuvette và điều kiện của nguồn dữ liệu. Không chuyển số hấp thụ từ phổ kế thành điện áp ADC khi thiếu ánh xạ vật lý. Mô hình hồi quy chỉ có ý nghĩa trong miền đặc trưng và thang đơn vị đã được hiệu chuẩn.
+```sh
+python tools/hardware/check_design.py
+python tools/hardware/check_design.py --evidence ../CO4041_Report/Minh_chung_phan_cung --original ../NIR_Glucose_System/NIR_Glucose_System
+```
 
-## Phân tích lượng tử hóa có điều kiện
+Công cụ chỉ đọc tệp. Nó kiểm tra SHA-256 theo danh sách đi kèm, các mạng tại J1–J11, U1, các điện trở kéo lên và hai mạch RC, sau đó đối chiếu khai báo chân và địa chỉ ADS1115 trong `yolo_uno.h` với bảng trên. Thay đổi cách khai báo hằng C++ cũng có thể yêu cầu cập nhật phép kiểm tra văn bản này. Công cụ trả mã khác 0 khi thiếu hồ sơ hoặc phát hiện sai khác.
 
-Để đánh giá mức khuếch đại sai số của mô hình đã chọn, có thể xét riêng một kịch bản toán học: net blank Vb>0 và net sample Vs>0 đã được xác định; A10=log10(Vb/Vs); mỗi điện áp có sai số lượng tử độc lập đều ±q/2. Khi đó:
+| Phép đối chiếu đã chạy trên bộ hồ sơ hiện tại | Kết quả |
+| --- | --- |
+| `SHA256SUMS.txt` và bản gốc | 37/37 tệp khớp danh sách. Bốn tệp KiCad và `gerber.zip` khớp bản gốc từng byte. |
+| `04_Kiem_tra/doi_chieu.py` | 71/71 vị trí, 179/179 chân và 301/301 lỗ khoan khớp theo tiêu chí của chương trình. Ba bảng CSV tạo lại trùng từng byte với bản lưu. |
+| `04_Kiem_tra/kiem_tra_gerber.py` | 22/22 tệp khớp giữa hai bản xuất sau chuẩn hóa. |
+| `04_Kiem_tra/kiem_tra_duong_mach.py` | 3.338 đoạn mạch, 241 via, trong đó 185 via GND. |
 
-\[
-\sigma_A=\frac{q}{\sqrt{12}\ln10}\sqrt{V_b^{-2}+V_s^{-2}},\quad q=62.5\,\mu V.
-\]
+Ba chương trình trong hồ sơ chạy riêng theo `00_Huong_dan.md`. Với `doi_chieu.py`, đặt `--out` tới thư mục mới để giữ nguyên bản lưu. Xuất lại netlist và các tệp đối chiếu cùng phiên bản nếu sửa sơ đồ hoặc PCB.
 
-Khi Vb = Vs = 1 V, σA ≈ 1,108×10⁻⁵ AU. Nếu cả hai bằng 0,1 V thì σA ≈ 1,108×10⁻⁴ AU. Đây là điện áp giả định để tính độ nhạy, **không phải dữ liệu đo**. Với mô hình đóng băng f và gradient J=∂f/∂A, phương sai glucose bậc nhất là JΣAJᵀ; nếu các kênh độc lập và cùng sigmaA thì sigmaGlucose=sigmaA||J||₂. Đối với mô hình tuyến tính, J chính là vector hệ số đã quy về đầu vào ban đầu.
+**ERC và DRC** được đọc từ các báo cáo KiCad 10.0.8 có sẵn trong `04_Kiem_tra`. Chưa chạy lại hai phép kiểm tra này. Cả hai báo cáo DRC ghi 0 vi phạm theo các quy tắc đã bật. ERC ghi 0 lỗi và **5 cảnh báo** `lib_symbol_mismatch` của LM324 tại U2. Hồ sơ `Doi_chung_U2` ghi nhận danh sách kết nối 179 chân giữ nguyên qua ba lượt đối chứng. Cần rà lại ký hiệu và thư viện khi xuất bản thiết kế tiếp theo.
 
-Kết quả này chỉ là đóng góp lượng tử hóa theo giả định. Nó không bao gồm nhiễu analog, trừ tối, tương quan kênh, gain/offset/INL, sai số pha dung dịch, sai số nhiệt hoặc chuyển giao phổ kế→LED. Nếu đầu vào của dataset dùng log tự nhiên hoặc quy ước chưa rõ, phải đổi thang gradient tương ứng trước khi gắn kết quả với phần cứng. Không gọi con số này là độ bất định toàn phần hay giới hạn phát hiện glucose.
+## Việc cần làm khi có PCB
 
-## Tính toán, bộ nhớ và năng lượng
+1. Khi ngắt nguồn, kiểm tra đúng phiên bản bo, chiều đầu nối, thứ tự cáp J1/J2/J5, chân mô-đun J4/U1 và cấu hình linh kiện đã lắp.
+2. Ghi điện áp hai đường nguồn, mức nghỉ và sườn tín hiệu I²C. Kiểm tra từng nhánh từ lúc khởi động, khi bật, khi chuyển kênh và khi dừng. Đo riêng sụt áp trên R1, R2 và kiểm tra nhánh J10 còn để ngỏ.
+3. Đối chiếu phản hồi địa chỉ với thanh ghi U1, rồi thử ADC bằng điện áp đã biết. Ghi đồng thời điện áp J4.3, U1.7, mã ADC, cấu hình và mốc thời gian để kiểm tra đường thu và khoảng chờ sau chuyển kênh.
 
-Hồi quy tuyến tính nhiều biến, Ridge và PLS sau khi gộp hệ số đều có thể suy luận y=b+βᵀx với ba đầu vào: 3 phép nhân, 3 phép cộng; bốn hệ số float32 chiếm 16 byte, chưa tính mã chương trình, runtime, đầu vào và metadata. Có thể giữ thêm tham số chuẩn hóa nếu không gộp chúng; phải thống nhất export với thực thi. Huấn luyện thực hiện trên máy tính; không cần nhúng thư viện Python vào MCU.
-
-SVR RBF cần tính khoảng cách và hàm mũ cho từng support vector; với m vector và p=3, payload số thực đầy đủ của support vectors, dual coefficients, scaler mean/scale, gamma và intercept là `4[m(p+1)+2p+2] byte`, chưa tính cấu trúc/allocator. Với p=3 và m=193 hiện tại, tổng là 3120 byte, gấp 195 lần 16 byte của affine ba kênh. Khả năng nằm trong SRAM phải đo trên runtime thực; lượng phép tính lớn hơn một tích vô hướng và chưa phải bằng chứng năng lượng. Độ chính xác trên dữ liệu tham chiếu vẫn là điều kiện phải xét trước khi chọn thuật toán.
-
-Không có phép đo thời gian suy luận hoặc năng lượng trên ESP32-S3 trong dự án này. Timing Python trên máy chủ không thay thế benchmark MCU. Năng lượng phải tính từ E=∫V(t)I(t)dt trong cùng điều kiện đo; chưa biết duty cycle, dòng board và thời gian thực thi thì không công bố µJ/mẫu. Mô hình ít phép tính tạo cơ hội ngủ giữa các lần suy luận; nguồn sáng, cảm biến và kết nối vô tuyến cũng phải được đo khi đánh giá tổng năng lượng.
-
-## Những việc cần xác minh khi có phần cứng
-
-1. Chốt mã LED3, đối chiếu MOSFET và phiên bản Yolo UNO, xác nhận GPIO, nguồn và bus I²C.
-2. Đo phổ phát ở dòng làm việc, đáp ứng detector tại từng kênh và ghép quang qua cuvette.
-3. Xác định chiều dài quang, blank, thang log và hệ số hiệu chuẩn trên chính thiết bị.
-4. Đánh giá điện áp, headroom, nhiễu và sai số tổng; LSB ADC không cung cấp độ nhạy glucose.
-5. Đo nhiệt độ dung dịch, độ trễ TMP117 và ảnh hưởng nhiệt trên nồng độ ước lượng; không áp hệ số của bước sóng khác.
-6. Thu các lần pha độc lập trên nhiều ngày, nồng độ tham chiếu và độ bất định; chia theo lô/ngày trước khi hiệu chuẩn.
-7. Kiểm chứng chuyển giao mô hình bằng tập đo độc lập của thiết bị, bao gồm nhiễu do chất khác và thay đổi điều kiện quang.
-8. Kiểm tra phép tính float32, đo RAM, Flash, thời gian và năng lượng trên MCU. Chỉ kết luận sẵn sàng phần cứng sau các kiểm chứng này.
-
-Các mục trên vẫn cần kiểm chứng thực nghiệm. Firmware hiện hỗ trợ thu dữ liệu thô để kiểm tra mạch. Chưa có lọc nhiễu, hệ thống ngưỡng loại mẫu hay mô hình suy luận trên MCU.
-
-## Ứng viên nhiệt độ và đầu ra đang dùng
-
-Cấu hình hiện hành chọn OLS làm đại diện affine với dung sai hòa; PLS3 gần tương đương. Bốn họ đều có kết quả test riêng trong [báo cáo cùng lần chạy](../../ml/results/run/REPORT.vi.md). Ứng viên OLS có nhiệt độ nguồn thêm một hệ số và median fit: payload float32 24 byte. Đây là hiệu chuẩn thống kê với metadata nhiệt của nguồn, chưa phải bù nhiệt đã xác nhận bằng TMP117. Không có TSL2591 hoặc LED-off trong dataset để tự tạo phép đo thêm.
+Các kiểm tra trên tệp chưa xác nhận dòng LED, đáp ứng quang, nhiễu, thời gian xác lập hoặc độ chính xác đo của thiết bị.
