@@ -8,9 +8,8 @@ void initLedController();
 const Schedule &schedule();
 const char *gpioFault();
 const char *checkLedOutputs();
-const char *startStream(bool watch);
+const char *startStream();
 const char *stopStream();
 bool updateStream(); // Publish a state change when true.
-bool takeOpt101Slot();
 
 } // namespace nir

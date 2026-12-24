@@ -31,6 +31,18 @@ python scripts/build_firmware.py
 
 PlatformIO ghi ứng dụng `firmware.bin`, tệp ký hiệu `firmware.elf` và bản đồ liên kết `firmware.map` trong `.pio/build/yolo_uno/`. Tệp `compile_commands.json` nằm ở gốc sau khi chạy `compiledb`. Tạo lại chỉ mục nếu đổi cấu hình hoặc di chuyển thư mục.
 
+## Kiểm thử Serial trên Linux
+
+Sau khi biên dịch đích `yolo_uno` để cài ArduinoJson, có thể chạy [kiểm thử lệnh chung và theo nhóm](../tests/serial.cpp) bằng G++ trên máy tính.
+
+```sh
+g++ -std=c++11 -Wall -Wextra -Werror -Ifirmware/include -I.pio/libdeps/yolo_uno/ArduinoJson/src \
+    tests/serial.cpp firmware/src/app/*.cpp firmware/src/drivers/*.cpp \
+    firmware/src/protocol/serial_protocol.cpp -o .pio/build/test-serial && .pio/build/test-serial
+```
+
+Chạy `python -m unittest discover -s tests -v` trong môi trường Python đã cài PlatformIO để kiểm tra thêm bộ lọc Monitor. Các lệnh kết thúc với mã 0 khi đạt. Kiểm thử dùng đồng hồ, GPIO và I²C giả lập để chạy mã điều khiển và tạo JSON. Khi có bo, dùng [quy trình đo](../firmware/README.md) để kiểm tra đường dây và đáp ứng của cảm biến thật.
+
 ## Docker
 
 Dùng Docker với Linux containers và BuildKit. [Dockerfile](../Dockerfile) chạy [scripts/build_firmware.py](../scripts/build_firmware.py), rồi xuất ba tệp build vào thư mục cục bộ.
@@ -51,9 +63,11 @@ $port = Read-Host 'Cổng COM đã xác nhận'
 .\scripts\yolo.ps1 monitor -Port $port
 ```
 
-Trên Linux, đặt biến `PORT` theo kết quả `pio device list` rồi chạy `pio run -e yolo_uno -t upload --upload-port "$PORT"` và `pio device monitor -e yolo_uno --port "$PORT"`. Đọc [quy trình Serial](../firmware/README.md) trước khi điều khiển các đầu ra. Chỉ gửi `Start` sau khi đã kiểm tra điều kiện vận hành của nhánh LED.
+Trên Linux, đặt biến `PORT` theo kết quả `pio device list` rồi chạy `pio run -e yolo_uno -t upload --upload-port "$PORT"` và `pio device monitor -e yolo_uno --port "$PORT"`. Đọc [quy trình Serial](../firmware/README.md) trước khi điều khiển các đầu ra. Chỉ gửi `Start` hoặc `Start LED` sau khi đã kiểm tra điều kiện vận hành của nhánh LED.
 
 ## Dữ liệu cục bộ
+
+Khi mở hoặc kết nối lại, PlatformIO Monitor của dự án gửi `Stop` để dừng cả ba nhóm. Chờ dòng `LED 1: OFF, LED 2: OFF | OPT: OFF | TLS: OFF` trước khi bắt đầu phiên mới.
 
 Lưu bản ghi JSON gốc vào `local/` cùng định danh bo, bản build, sơ đồ nối dây, lệnh, điều kiện thu và mốc thời gian. Bộ lọc Monitor dùng để đọc nhanh, có thể rút gọn trường. Muốn lưu nguyên JSON, dùng trình đọc Serial không định dạng lại dữ liệu. Không lưu hồ sơ đo trong thư mục build.
 

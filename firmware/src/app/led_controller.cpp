@@ -1,5 +1,4 @@
 #include "app/led_controller.h"
-#include "drivers/ads1115.h"
 #include "hal/clock.h"
 #include "hal/leds.h"
 
@@ -40,17 +39,13 @@ const char *checkLedOutputs()
     return timer.state() == LedState::Fault ? "led_gpio_readback" : nullptr;
 }
 
-const char *startStream(bool watch)
+const char *startStream()
 {
     if (const char *error = checkLedOutputs()) return error;
-    if (timer.state() == (watch ? LedState::Watching : LedState::Running)) return nullptr;
+    if (timer.streaming()) return nullptr;
     if (!hal::disableLeds()) return gpioFault();
-    if (const char *error = ads1115::checkReady()) {
-        if (const char *fault = stopStream()) return fault;
-        return error;
-    }
-    if (!watch && !hal::enableChannel(0)) return gpioFault();
-    timer.start(hal::nowMs(), watch);
+    if (!hal::enableChannel(0)) return gpioFault();
+    timer.start(hal::nowMs());
     return checkLedOutputs();
 }
 
@@ -66,11 +61,6 @@ bool updateStream()
     timer.advance(hal::nowMs());
     if (timer.phase() && !hal::enableChannel(timer.phase() - 1)) gpioFault();
     return true;
-}
-
-bool takeOpt101Slot()
-{
-    return timer.takeSlot(hal::nowMs());
 }
 
 } // namespace nir

@@ -6,73 +6,130 @@
 #include "hal/leds.h"
 
 namespace nir {
+namespace {
 
-LedStatus ledStatus()
+void snapshot(Reply &reply)
 {
     const auto outputs = hal::readLedOutputs();
     const uint8_t phase = schedule().phase();
-    const int active = phase ? ledPins[phase - 1] : -1;
-    return {schedule().state(), outputs.led1On, outputs.led2On, active, phase};
+    const int pin = phase ? ledPins[phase - 1] : -1;
+    reply.leds = {schedule().state(), outputs.led1On, outputs.led2On, pin, phase};
+    reply.optRunning = optRunning();
+    reply.tslRunning = tslRunning();
 }
 
-bool execute(Command command, BootInfo boot, Reply &reply)
+void handleFault(Reply &reply)
+{
+    stopOpt();
+    reply.tslError = stopTsl();
+    reply.error = "led_gpio_readback";
+}
+
+const char *switchLeds(bool start)
+{
+    const uint8_t previous = schedule().phase();
+    if (const char *error = start ? startStream() : stopStream()) return error;
+    return previous == schedule().phase() ? nullptr : onLedChange();
+}
+
+void startAll(BootInfo boot, Reply &reply)
+{
+    reply.startupInfo = true;
+    reply.bootBlinks = boot.blinks;
+    if (!boot.busReady) {
+        reply.error = "i2c_init";
+        return;
+    }
+    // Retain the ADC check before automatic illumination. Only Start LED bypasses it.
+    const bool alreadyMeasuringTsl = tslRunning();
+    reply.error = startOpt(reply.adsConfig);
+    if (!reply.error) {
+        reply.error = switchLeds(true);
+    } else if (schedule().streaming()) {
+        reply.tslError = switchLeds(false);
+    }
+    if (schedule().state() == LedState::Fault) return;
+    if (!alreadyMeasuringTsl) {
+        if (reply.error) reply.tslError = startTsl();
+        else reply.error = startTsl();
+    }
+    if (!hal::i2cLineError() && hal::ping(tmpAddress) == 0) {
+        reply.hasTemperature = true;
+        reply.temperatureError = tmp117::readTemperature(reply.temperatureC);
+    }
+}
+
+} // namespace
+
+const char *stopAll()
+{
+    const char *fault = stopStream();
+    stopOpt();
+    const char *error = stopTsl();
+    return fault ? fault : error;
+}
+
+Reply ledReport()
+{
+    Reply reply{};
+    reply.type = Report::Led;
+    reply.uptimeMs = hal::nowMs();
+    snapshot(reply);
+    return reply;
+}
+
+void execute(Command command, BootInfo boot, Reply &reply)
 {
     reply = Reply{};
-    reply.command = command;
+    reply.type = Report::Led;
     reply.uptimeMs = hal::nowMs();
-    reply.boot = boot;
+    switch (command) {
+        case Command::Stop: reply.error = stopAll(); break;
+        case Command::StopLed: reply.error = switchLeds(false); break;
+        case Command::StopOpt: stopOpt(); break;
+        case Command::StopTsl: reply.error = stopTsl(); break;
+        case Command::Unknown:
+            reply.type = Report::None;
+            reply.error = "unknown_command";
+            return;
+        default:
+            if (const char *fault = checkLedOutputs()) {
+                reply.error = fault;
+            } else if (command == Command::Start) {
+                startAll(boot, reply);
+            } else if (command == Command::StartLed) {
+                reply.error = switchLeds(true);
+            } else if (!boot.busReady) {
+                reply.error = "i2c_init";
+            } else if (command == Command::StartTsl) {
+                reply.error = startTsl();
+            } else if (!optRunning()) {
+                reply.error = startOpt(reply.adsConfig);
+            }
+    }
+    if (schedule().state() == LedState::Fault) handleFault(reply);
+    snapshot(reply);
+}
 
-    if (command == Command::Stop) {
-        reply.error = capturing() ? cancelCapture() : stopStream();
-    } else if (capturing()) {
-        // No partial capture or invented stream status in the rejection.
-        reply.command = Command::Unknown;
-        reply.error = "capture_busy";
-    } else if (command == Command::Unknown) {
-        reply.error = "unknown_command";
-    } else if (const char *fault = checkLedOutputs()) {
-        reply.error = fault;
-    } else if (!boot.busReady && command != Command::LedStatus) {
-        reply.error = "i2c_init";
-    } else if (isCapture(command)) {
-        if (schedule().streaming()) {
-            reply.error = "led_test_busy";
-        } else {
-            reply.error = startCapture(reply);
-            if (!reply.error) return false;
-        }
+bool pollStream(Reply &reply)
+{
+    if (updateStream()) {
+        reply = Reply{};
+        reply.type = Report::Led;
+        reply.uptimeMs = hal::nowMs();
+        if (schedule().state() == LedState::Fault) handleFault(reply);
+        else reply.error = onLedChange();
     } else {
-        switch (command) {
-            case Command::LedStatus: break; // Readback already checked. Keep the phase unchanged.
-            case Command::Start:
-            case Command::Watch: reply.error = startStream(command == Command::Watch); break;
-            case Command::Opt101: reply.error = readOpt101(reply.sample, reply.registers.config); break;
-            case Command::Registers: reply.error = ads1115::readRegisters(reply.registers); break;
-            case Command::Tmp117:
-                reply.error =
-                    schedule().streaming() ? "led_test_busy" : tmp117::readTemperature(reply.temperatureC);
-                break;
-            case Command::Scan:
-                reply.error = schedule().phase() ? "led_test_busy" : scanBus(reply.scan);
-                break;
-            case Command::Status:
-                reply.error = hal::i2cLineError();
-                if (!reply.error) {
-                    const uint8_t code = hal::ping(adsAddress);
-                    reply.ads1115Ack = code == 0;
-                    reply.error = hal::probeError(code);
-                }
-                break;
-            default: reply.error = "unknown_command"; break;
-        }
-        const bool lostAdc = (command == Command::Status && !reply.ads1115Ack) ||
-                             (command == Command::Scan && !schedule().phase() &&
-                              (reply.error || !reply.scan.ackAt(adsAddress)));
-        if (schedule().streaming() && (lostAdc || (command == Command::Registers && reply.error))) {
-            if (const char *fault = stopStream()) reply.error = fault;
+        if (!pollSensors(reply)) return false;
+        if (checkLedOutputs()) {
+            handleFault(reply);
+        } else if (reply.type == Report::Opt101 && reply.error && schedule().streaming()) {
+            // An unexpected ADC failure ends illumination. An explicit Stop OPT does not.
+            reply.tslError = switchLeds(false);
+            if (schedule().state() == LedState::Fault) handleFault(reply);
         }
     }
-    reply.leds = ledStatus();
+    snapshot(reply);
     return true;
 }
 

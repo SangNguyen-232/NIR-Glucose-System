@@ -8,7 +8,7 @@ flowchart LR
     Main <--> Protocol["protocol · ASCII và JSON"]
     Main <--> App["app · lệnh và trạng thái"]
     Main --> BSP["bsp · khởi động bo"]
-    App --> Services["services · tích lũy thống kê"]
+    App --> Services["services · quy đổi điện áp"]
     App --> Drivers["drivers · ADS1115, TMP117, TSL2591"]
     App --> HAL["hal · GPIO, Wire, thời gian"]
     Drivers --> HAL
@@ -25,42 +25,43 @@ flowchart LR
 | `config` | [yolo_uno.h](../firmware/include/config/yolo_uno.h), [app_config.h](../firmware/include/config/app_config.h) | Ánh xạ chân, tốc độ/địa chỉ bus, tham số định thời, số mẫu và ràng buộc biên dịch (`static_assert`). |
 | `bsp` | [startup.h](../firmware/include/bsp/startup.h), [startup.cpp](../firmware/src/bsp/startup.cpp) | Khởi tạo ngoại vi đặc thù bo mạch lúc khởi động (tắt NeoPixel, nháy LED trạng thái). |
 | `hal` | [hal](../firmware/src/hal/) | Trừu tượng hóa I²C (`Wire`), điều khiển/đọc lại GPIO LED và đồng hồ hệ thống. |
-| `drivers` | [drivers](../firmware/src/drivers/) | Kiểm tra cấu hình và đọc ADS1115; kiểm tra ID và đọc cảm biến tùy chọn TMP117, TSL2591. |
-| `services` | [samples.h](../firmware/include/services/samples.h) | Quy đổi điện áp và bộ tích lũy thống kê 64 bit (trung bình, min, max, độ lệch chuẩn mẫu). |
-| `protocol` | [serial_command_buffer.h](../firmware/include/protocol/serial_command_buffer.h), [serial_protocol.cpp](../firmware/src/protocol/serial_protocol.cpp) | Đệm dòng ASCII, phân tích tên lệnh, mã hóa JSON từ `Reply`. Không truy cập GPIO hoặc I²C. |
-| `app` | [commands.cpp](../firmware/src/app/commands.cpp), [led_controller.cpp](../firmware/src/app/led_controller.cpp), [acquisition.cpp](../firmware/src/app/acquisition.cpp), [schedule.h](../firmware/include/app/schedule.h) | Điều phối lệnh, máy trạng thái lịch LED, thu đơn/quét bus/thu theo nhóm mẫu. |
+| `drivers` | [drivers](../firmware/src/drivers/) | Kiểm tra cấu hình và đọc ADS1115, kiểm tra ID và đọc cảm biến tùy chọn TMP117, TSL2591. |
+| `services` | [samples.h](../firmware/include/services/samples.h) | Quy đổi điện áp và bộ quy đổi điện áp 64 bit (trung bình, min, max, độ lệch chuẩn mẫu). |
+| `protocol` | [serial_command_buffer.h](../firmware/include/protocol/serial_command_buffer.h), [serial_link.h](../firmware/include/protocol/serial_link.h), [serial_protocol.cpp](../firmware/src/protocol/serial_protocol.cpp) | Đệm dòng ASCII, lọc nhiễu ngắt kết nối USB CDC, phân tích tên lệnh, mã hóa JSON từ `Reply`. Không truy cập GPIO hoặc I²C. |
+| `app` | [commands.cpp](../firmware/src/app/commands.cpp), [led_controller.cpp](../firmware/src/app/led_controller.cpp), [acquisition.cpp](../firmware/src/app/acquisition.cpp), [schedule.h](../firmware/include/app/schedule.h) | Điều phối lệnh, máy trạng thái lịch LED, định thời độc lập cho hai cảm biến. |
 
 ## Vòng lặp và trạng thái
 
-Mỗi lượt nhận tối đa 64 byte và xử lý tối đa một lệnh hoàn chỉnh trước khi phục vụ tác vụ thu. Khi giao diện USB báo ngắt kết nối, firmware bỏ dòng nhập dở, xả số byte đang chờ, hủy tác vụ và yêu cầu tắt đầu ra. Việc đóng cửa sổ Monitor có thể không làm USB báo ngắt. Dùng `Stop` và kiểm tra phản hồi trước khi đóng.
+Khi USB CDC sẵn sàng, firmware gửi trạng thái một lần nếu chưa có dữ liệu chờ xử lý. [Bộ lọc PlatformIO](../firmware/monitor/filter_led_status.py) gửi `Stop` mỗi lần mở cổng để bắt đầu từ trạng thái tắt, kể cả khi mở sau lúc khởi động. Nếu bản tin khởi động và phản hồi tự động trùng nhau, Monitor chỉ hiện một dòng. Mỗi lệnh người dùng nhập vẫn có phản hồi riêng.
 
-| Trạng thái lịch | Đầu ra và điều kiện đổi trạng thái |
-| --- | --- |
-| `Idle` | Hai chân HIGH sau khởi tạo thành công. |
-| `Running` | `Start` kiểm tra ADC trước khi bật kênh 1. Mỗi kênh có lịch 30.000 ms. Tắt cả hai và đọc lại trước khi chuyển kênh. Hết kênh 2 chuyển sang `Stopped`. |
-| `Watching` | `optwatch` đưa cả hai chân về HIGH, lên lịch đọc nền. |
-| `Stopped` | Dừng lịch bằng `Stop`, khi hết một lượt hoặc khi phải hủy lịch. Có thể bắt đầu lại sau khi kiểm tra nguyên nhân. |
-| `Fault` | Sai mức chân. Yêu cầu HIGH cả hai, ngừng thu. Chỉ `Stop` với lần đọc lại thành công mới xóa trạng thái lỗi trong phiên. |
+Mỗi lượt nhận tối đa 64 byte và xử lý tối đa một lệnh hoàn chỉnh trước khi phục vụ tác vụ thu. Trong một phiên đang kết nối, [SerialLink](../firmware/include/protocol/serial_link.h) kiểm tra `isPlugged()` trước khi đọc cờ CDC. Nếu tạm thiếu khung USB (SOF), chương trình bắt đầu tính thời gian gián đoạn và bỏ qua phép chuyển `Serial` sang `bool` vì [HWCDC của Arduino-ESP32 2.0.17](https://github.com/espressif/arduino-esp32/blob/2.0.17/cores/esp32/HWCDC.cpp#L168-L197) có thể xóa cờ kết nối khi ấy. Khi khung USB trở lại, chương trình vẫn kiểm tra trạng thái CDC.
 
-Lặp lại lệnh chọn cùng chế độ giữ nguyên lịch. Bộ đếm 32 bit tính khoảng thời gian bằng phép trừ không dấu. Sau khi đổi trạng thái chiếu, mẫu định kỳ đầu tiên có lịch sau 20 ms. Các mốc sau cách nhau 1.000 ms. Nếu vòng lặp trễ, bỏ các mốc đã lỡ. Các giá trị này là tham số phần mềm, chưa đo jitter hoặc thời gian xác lập thực.
+Nếu USB CDC tiếp tục báo mất kết nối trong `usbDisconnectGraceMs` (1.000 ms), firmware bỏ dòng nhập dở, xả các byte đang chờ và dừng các nhóm đang chạy. Bản ghi `led_test` tiếp theo mang mốc `usb_stop_ms` nếu có tác vụ bị dừng và `usb_stop_error` nếu thao tác dừng gặp lỗi. Bản ghi trạng thái đầu tiên sau khởi động mang `reset_reason` từ [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/system.html#reset-reason). Việc đóng cửa sổ Monitor có thể không làm USB báo ngắt ngay. Dùng `Stop` và kiểm tra phản hồi trước khi đóng.
 
-## Thu theo nhóm
+## Điều khiển theo nhóm
 
-`optmeasure`, `optavg` và `ads1115` chỉ khởi chạy từ `Idle` hoặc `Stopped`. Trong thời gian này tác vụ thu giữ quyền điều khiển GPIO. Lịch định kỳ tạm không hoạt động.
+`Start` và `Stop` điều khiển cả ba nhóm. Đối số `LED`, `OPT` hoặc `TSL` giới hạn lệnh vào một nhóm. Nếu tên nhóm sai hoặc có thêm đối số, firmware trả `unknown_command` và giữ nguyên trạng thái. Mỗi phản hồi hợp lệ ghi mức hai chân LED, `opt_running` và `tsl_running`. Xem [bảng lệnh](../firmware/README.md).
 
-1. Lưu lệnh và mốc bắt đầu. Chờ đủ thời gian theo cấu hình cho nền.
-2. Mỗi lượt xử lý nhóm thực hiện tối đa một chuyển đổi đồng bộ. Đối chiếu GPIO trước và sau lần đọc. [Bộ tích lũy](../firmware/include/services/samples.h) dùng tổng và tổng bình phương 64 bit, không lưu dãy mẫu.
-3. Cuối mỗi nhóm, yêu cầu cả hai chân HIGH. Trước khi bật kênh kế tiếp, trả điều khiển cho vòng lặp USB. `Stop` hủy khung và chỉ trả trạng thái dừng. Các lệnh khác trong lúc thu nhận `capture_busy`.
-4. Chỉ xuất dữ liệu khi hoàn tất toàn bộ và xác nhận mức chân. Nếu thất bại, trả lỗi, bỏ kết quả từng phần. Bộ mã hóa kiểm tra tràn bộ nhớ ArduinoJson trước khi gửi.
+| Nhóm | Bắt đầu | Dừng |
+| --- | --- | --- |
+| LED | `Start LED` chạy luân phiên GPIO18 và GPIO21 liên tục, mỗi kênh 30.000 ms, không cần I²C. Tắt cả hai và đọc lại trước khi chuyển kênh. | `Stop LED` đưa hai chân lên HIGH. Các cảm biến tiếp tục nếu đang chạy. |
+| OPT | `Start OPT` kiểm tra ADS1115 tại `0x49`, chờ 20 ms rồi đọc AIN0 định kỳ. | `Stop OPT` chỉ hủy lịch đọc. Lỗi chuyển đổi ngoài dự kiến còn làm tắt LED. |
+| TSL | `Start TSL` kiểm tra ID tại `0x29` rồi bắt đầu tích phân. | `Stop TSL` hủy lịch và yêu cầu tắt cảm biến nếu đang tích phân. Nếu tắt thất bại, có thể gửi lại lệnh dừng. |
 
-`Stop` chờ lượt xử lý Serial kế tiếp. Một giao dịch I²C, một chuyển đổi hoặc một lần ghi USB đang diễn ra có thể trì hoãn phản hồi. Chưa có số đo độ trễ trên thiết bị.
+`Start` kiểm tra lại ADC trước khi bật LED, kể cả khi OPT đã chạy. Nếu lỗi ADC, firmware dừng OPT và LED nhưng vẫn thử TSL. Nếu chỉ có lỗi TSL, LED và OPT có thể chạy tiếp. Nếu cả hai cảm biến báo lỗi, JSON có `error` và `tsl_error`. Lệnh chung cũng đọc TMP117 một lần nếu có phản hồi ở `0x48`.
+
+Lịch LED có bốn trạng thái `Idle`, `Running`, `Stopped` và `Fault`. Trong `Running`, cả `Start` và `Start LED` dùng chung lịch. Hết pha 2, firmware chuyển thẳng về pha 1. Trường `cycles=0` trong bản ghi `led_test` biểu thị số vòng không giới hạn. Lỗi đọc lại GPIO dừng cả ba nhóm. `Stop` hoặc `Stop LED` chỉ xóa lỗi sau khi xác nhận cả hai chân HIGH. Khi có lỗi riêng trên I²C, kiểm tra trạng thái từng nhóm trong bản ghi.
+
+## Định thời thu
+
+[Hai lịch lấy mẫu](../firmware/src/app/acquisition.cpp) dùng chu kỳ `sampleIntervalMs` (1.000 ms). Bộ đếm 32 bit dùng phép trừ không dấu để xử lý khi tràn `millis()`. Vòng lặp bỏ các mốc đã lỡ. Gửi lại lệnh cho nhóm đang chạy giữ nguyên lịch. `Stop` có thể được xử lý trong thời gian TSL2591 tích phân. Một giao dịch I²C, một phép chuyển đổi ADC hoặc lần ghi USB có thể trì hoãn phản hồi.
+
+Khi đổi pha LED, firmware đặt lại mốc đọc OPT sau 20 ms và bắt đầu lại phép đo TSL nếu nhóm đó đang chạy. Firmware bỏ kết quả đo dở để tránh trộn ánh sáng của hai pha. Mỗi cảm biến gửi một dòng riêng kèm trạng thái LED tại thời điểm đọc. Hai dòng cùng pha có thể có mốc thời gian khác nhau. Chưa đo độ trễ, thời gian xác lập hoặc đáp ứng quang trên bo.
 
 ## Cảm biến tùy chọn
 
-Hai lệnh chỉ chạy từ `Idle` hoặc `Stopped` khi không có tác vụ thu. Mỗi driver kiểm tra ID trước khi đo. Các lệnh thu OPT101 hoạt động độc lập với cả hai cảm biến.
-
 - Với [TMP117](https://www.ti.com/lit/ds/symlink/tmp117.pdf), firmware đọc thanh ghi nhiệt độ và trả lỗi `tmp117_not_ready` nếu thanh ghi vẫn giữ giá trị khởi động `0x8000`. Firmware giải mã các giá trị còn lại thành số nguyên có dấu 16 bit rồi chia cho 128 để lấy °C.
-- [TSL2591](https://cdn-shop.adafruit.com/datasheets/TSL25911_Datasheet_EN_v1.pdf) tích phân với độ khuếch đại thấp trong 100 ms danh định. Vòng lặp vẫn nhận `Stop` trong khi chờ. Sau 120 ms, firmware kiểm tra bit AVALID rồi đọc liền bốn byte của CH0 và CH1 nếu dữ liệu hợp lệ. Firmware yêu cầu tắt cảm biến khi kết thúc, kể cả khi đọc lỗi hoặc hủy giữa chừng.
+- Với [TSL2591](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf), [driver J7](../firmware/src/drivers/tsl2591.cpp) kiểm tra ID `0x50` ở địa chỉ `0x29` rồi bắt đầu tích phân ở độ khuếch đại thấp trong 100 ms danh định. Sau 120 ms, driver kiểm tra bit AVALID. Nếu chưa sẵn sàng, driver hẹn kiểm tra lại sau 10 ms cho tới mốc 200 ms. Vòng lặp vẫn xử lý USB giữa các lần kiểm tra. Khi AVALID lên 1, driver đọc liền bốn byte của CH0 và CH1. Firmware yêu cầu tắt cảm biến sau mỗi lần đo, kể cả khi đọc lỗi hoặc hủy giữa chừng.
 
 ## Giao diện ADC
 

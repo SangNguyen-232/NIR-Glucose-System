@@ -1,66 +1,52 @@
-# Giao thức điều khiển và thu mẫu
+# Điều khiển Serial cho Yolo UNO
 
-Firmware `yolo_uno` điều khiển hai GPIO tác động mức thấp. AIN0 của ADS1115 là đường đọc chung cho nền và hai kênh. Xem [chân và đầu nối](../docs/hardware/HARDWARE.md), [cấu hình biên dịch](../platformio.ini) và [cách mở Monitor](../docs/GUIDE.md). Chưa có phép đo kiểm chứng trên PCB.
+Mở [PlatformIO Serial Monitor](../docs/GUIDE.md) ở **115200 baud**. Khi khởi động, firmware tắt hai LED và chưa lấy mẫu. Mỗi lần mở hoặc kết nối lại, Monitor tự gửi `Stop` một lần. Thao tác này dừng cả phiên đo đang chạy nếu có. Khi bo xác nhận đã dừng, Monitor hiện một dòng.
 
-## Trước khi thu
+```text
+LED 1: OFF, LED 2: OFF | OPT: OFF | TLS: OFF
+```
 
-1. Xác nhận đúng bo, nguồn, điện trở kéo lên I²C, chân J1 và thứ tự hai dây J2. Đối chiếu `led_gpio` với dây thực. Chỉ bật nhánh LED sau khi xác nhận linh kiện và điều kiện vận hành. Nhánh J10 nằm ngoài phạm vi điều khiển.
-2. Dùng USB Serial, 115200 baud, kết thúc bằng LF. Mỗi dòng là một lệnh ASCII, tối đa 15 ký tự sau khi bỏ khoảng trắng đầu dòng. Không phân biệt hoa thường. CR hoặc LF kết thúc lệnh, dòng trống được bỏ qua. Khi tràn hoặc có byte không hợp lệ, bộ đệm bỏ đến hết dòng.
-3. Gửi `Stop`, chờ trạng thái `stopped` và `all_off=true`. Gửi `scan`, `status`, `adsregs`. Kiểm tra địa chỉ `0x49` cùng các thanh ghi trước khi yêu cầu `opt101`. ACK chỉ xác nhận có thiết bị phản hồi.
-4. Gửi từng lệnh và chờ phản hồi. Có thể gửi `Stop` trong lúc thu để hủy. Trước khi đóng cổng, luôn gửi `Stop` và kiểm tra trạng thái. Ngắt chương trình trên máy không bảo đảm firmware phát hiện mất kết nối.
+Gõ một lệnh rồi nhấn Enter. Không phân biệt chữ hoa, chữ thường. Sau mỗi lệnh và khi chuyển LED, Monitor cập nhật bốn trạng thái. Nhãn `TLS` hiển thị trạng thái đọc TSL2591. Dùng `TSL` khi nhập lệnh. Kiểm tra [dây và nguồn](../docs/hardware/HARDWARE.md) trước khi bật LED.
 
-## Lệnh và phản hồi
+| Phạm vi | Bắt đầu | Dừng | Hoạt động |
+| --- | --- | --- | --- |
+| Toàn bộ | `Start` | `Stop` | Chạy luân phiên hai LED liên tục và đọc cả hai cảm biến. `Stop` hủy mọi tác vụ và tắt hai LED. |
+| Hai LED | `Start LED` | `Stop LED` | LED 1 sáng 30 giây, sau đó LED 2 sáng 30 giây. Lặp lại từ LED 1 cho đến khi dừng. Có thể thử khi chưa cắm cảm biến. |
+| OPT101 + ADS1115 | `Start OPT` | `Stop OPT` | Đọc AIN0 mỗi giây, gửi mã ADC và điện áp. |
+| TSL2591 | `Start TSL` | `Stop TSL` | Đọc CH0 và CH1 mỗi giây, báo bão hòa nếu có. |
 
-| Lệnh | `type` khi thành công | Hoạt động |
-| --- | --- | --- |
-| `ledstatus` | `led_test` | Đọc trạng thái lịch, pha và mức hai đầu ra. |
-| `Stop` | `led_test` | Hủy nhóm mẫu, hủy lần đo TSL2591 hoặc dừng lịch, yêu cầu HIGH trên cả hai chân. Vẫn xử lý được nếu khởi tạo I²C thất bại. |
-| `scan` | `i2c_scan` | Khi cả hai chân HIGH, dò `0x29` và `0x48` đến `0x4B`. Trả `addresses`, mức SDA, SCL và cấu hình chân. |
-| `status` | `status` | Đọc GPIO, `led_gpio`, `sda_gpio`, `scl_gpio`, `boot_blinks` và `ads1115_ack`. |
-| `adsregs` | `ads_regs` | Đọc CONFIG hai lần với repeated START và một lần với STOP. Trả `config`, `config_repeat`, `config_stop`, `lo_thresh`, `hi_thresh`. |
-| `opt101` | `opt101` | Đọc một mã AIN0 ở trạng thái điều khiển hiện tại. |
-| `optwatch` | `led_test` rồi `opt101` | Theo dõi nền, hai chân HIGH. Đọc định kỳ đến khi đổi chế độ, dừng hoặc gặp lỗi. |
-| `Start` hoặc `ledtest` | `led_test` rồi `opt101` | Chạy **một lượt** qua hai kênh. Mỗi pha đặt lịch 30 s, hết pha 2 tự dừng. |
-| `optmeasure` | `opt_measure` | Một lần chuyển đổi AIN0 cho mỗi trạng thái nền, kênh 1, kênh 2. |
-| `optavg` | `opt_avg` | Cùng trình tự với 8 lần đọc mỗi trạng thái, tổng cộng 24. |
-| `ads1115` | `ads1115` | Hai chân HIGH. Thống kê 100 mã AIN0 và đọc riêng AIN2, AIN3, tổng cộng 102 lần chuyển đổi. |
-| `tmp117` | `tmp117` | Đọc nhiệt độ gần nhất của cảm biến tại J6 (`0x48`), trả `temperature_c` theo °C. |
-| `tsl2591` | `tsl2591` | Đo ánh sáng môi trường tại J7 (`0x29`) khi cả hai LED tắt. Trả `ambient_ch0`, `ambient_ch1` và `all_off`. |
+**Mỗi lệnh riêng chỉ đổi nhóm được chọn.** Với cả `Start` và `Start LED`, LED 1 bật ở các mốc 0, 60, 120 giây và LED 2 bật ở các mốc 30, 90, 150 giây. Gửi lại lệnh đang chạy giữ nguyên lịch. `Stop LED` tắt cả hai LED và các cảm biến đang chạy tiếp tục đọc nền.
 
-Hai lệnh cảm biến chỉ chạy ở trạng thái `idle` hoặc `stopped`. Mỗi lệnh kiểm tra ID của cảm biến tương ứng. Có thể lắp từng cảm biến riêng. Lệnh `status` và các lệnh thu NIR không yêu cầu hai cảm biến này.
+## Thử từng phần
 
-Với hai chế độ định kỳ, mốc đọc đầu sau 20 ms, các mốc sau cách nhau 1.000 ms. Gửi lại lệnh đang chạy giữ nguyên lịch. Mốc bị lỡ được bỏ qua. Với hai lệnh thu theo kênh, firmware chờ 20 ms ở đầu mỗi trạng thái. Đây là thời gian được lập trình. Chưa có dữ liệu xác lập điện hoặc quang để đánh giá khoảng chờ.
+1. Mở Monitor và chờ cả bốn mục hiện OFF.
+2. Gửi `Start OPT` rồi `Start TSL` để xem hai cảm biến khi tắt LED.
+3. Gửi `Start LED` để so sánh số đo khi chiếu sáng. Sau khi thấy LED 1 bật lại ở giây thứ 60, gửi `Stop LED` để trở về nền.
+4. Gửi `Stop OPT` để chỉ xem TSL2591. Cuối cùng gửi `Stop` và chờ cả bốn giá trị về OFF trước khi đóng Monitor.
 
-## Đọc bản ghi
+Ví dụ sau khi dừng riêng hai LED, cả hai cảm biến vẫn hoạt động.
 
-Firmware gửi mỗi đối tượng JSON trên một dòng. [Bộ lọc PlatformIO](monitor/filter_led_status.py) tự gửi `ledstatus` khi mở Monitor, rút gọn một số bản ghi hợp lệ và giữ nguyên dòng lỗi. Giữ thứ tự `led_status, send_on_enter`. Khi ghi dữ liệu gốc, dùng trình đọc không biến đổi dòng.
+```text
+LED 1: OFF, LED 2: OFF | OPT: ON | TLS: ON
+```
 
-- Kiểm tra `error` trước khi dùng bất kỳ số đo nào. Phản hồi lỗi có thể không có `type`. Không gán 0 cho trường bị thiếu.
-- `uptime_ms` là mốc xử lý lệnh theo bộ đếm 32 bit của MCU. Với lệnh thu nhóm, mốc này ghi lúc bắt đầu. Bản ghi không chứa thời điểm riêng cho từng mẫu.
-- Trong `led_test` và `opt101`, `led1` và `led2` là trạng thái logic đọc tại MCU. ON ứng với LOW. `all_off` chỉ xét GPIO18 và GPIO21. `phase` bằng 0 khi không kích kênh, bằng 1 hoặc 2 khi chạy. `active_gpio` bằng −1 nếu không chọn kênh. `gpio_ok` phản ánh trạng thái lỗi của bộ điều khiển.
-- `raw` là mã có dấu 16 bit. `voltage_v` bằng mã nhân 0,000125 V hoặc bằng mã trung bình nhân cùng hệ số. Dải ±4,096 V của PGA xác định hệ số quy đổi. Kiểm tra giới hạn điện áp ở chân theo [tài liệu ADS1115, bảng 7-1](https://www.ti.com/lit/ds/symlink/ads1115.pdf) và nguồn thực tế.
-- Trong `opt_measure` và `opt_avg`, `dark`, `led1`, `led2` là ba nhóm dữ liệu theo thứ tự thu. `dark` có thể chứa ánh sáng ngoài. `delta_v` bằng điện áp kênh trừ điện áp nền, giữ dấu. Thứ tự GPIO nằm trong `led_gpio`.
-- Nhóm thống kê có `mean_raw`, `min_raw`, `max_raw`, `stddev_raw` và `voltage_v`. Độ lệch chuẩn mẫu dùng mẫu số N − 1. Trong `ads1115`, `a0` chứa thống kê, còn `a2_raw` và `a3_raw` là hai mã đơn. Không dùng hai mã này để hiệu chỉnh AIN0.
-- `temperature_c` là nhiệt độ của chip TMP117. Hai lệnh liên tiếp có thể đọc cùng một lần chuyển đổi. Chưa có hiệu chuẩn để suy ra nhiệt độ mẫu.
-- `ambient_ch0` là mã thô của kênh ánh sáng khả kiến và hồng ngoại, `ambient_ch1` là mã thô của kênh hồng ngoại. TSL2591 dùng độ khuếch đại thấp và thời gian tích phân danh định 100 ms. Firmware không quy đổi sang lux hoặc dùng các mã này để trừ nền OPT101.
+## Khi cả bốn mục tự chuyển OFF
 
-## Khi lệnh không thành công
+Mốc `[... ms]` tính từ khi bo khởi động. Hãy tính 30 giây từ khi LED 1 bật để xác định lúc chuyển sang LED 2. Nếu cả bốn mục tắt trước mốc đó, xem các dòng ngay trước OFF.
 
-| Phản hồi | Xử lý |
+| Thông báo | Cách kiểm tra |
 | --- | --- |
-| `unknown_command` | Kiểm tra ký tự, độ dài và dấu kết thúc dòng. |
-| `led_test_busy`, `capture_busy` | Dừng lịch trước khi thu nhóm hoặc đọc cảm biến tùy chọn. Khi đang thu nhóm hoặc chờ TSL2591, chỉ `Stop` được xử lý. Lệnh dừng hủy khung, chỉ trả phản hồi dừng. |
-| `led_settling` | Chưa qua mốc chờ đầu pha. Chờ bản ghi định kỳ hoặc yêu cầu đọc lại sau. |
-| `led_gpio_readback` | Ngừng thu, kiểm tra GPIO và dây nối. Trạng thái `fault` được giữ cho tới khi `Stop` xác nhận cả hai chân HIGH. |
-| `i2c_init`, `i2c_scl_low`, `i2c_sda_low`, `i2c_timeout`, `i2c_bus` | Kiểm tra nguồn, dây, mức nghỉ và kéo lên. Khởi động lại sau khi xử lý nguyên nhân nếu khởi tạo bus thất bại. |
-| `ads1115_missing`, `ads1115_read`, `ads1115_write` | Kiểm tra phản hồi địa chỉ, byte truyền và thanh ghi. |
-| `ads1115_busy`, `ads1115_config`, `ads1115_timeout` | Đối chiếu `adsregs` với [điều kiện của driver](../docs/ARCHITECTURE.md). Lệnh `opt101` có thể kèm `ads_config` khi cấu hình sai hoặc bận. |
-| `ads1115_input`, `sample_count`, `json_memory` | Kiểm tra lựa chọn đầu vào, giới hạn bộ tích lũy hoặc bộ nhớ tạo JSON trong chương trình. Bỏ bản ghi lỗi. |
-| `tmp117_missing`, `tsl2591_missing`, `tmp117_id`, `tsl2591_id` | Thiếu ACK hoặc sai ID. Kiểm tra mô-đun, đầu nối và địa chỉ bằng `scan`. Đặt ADD0 của TMP117 ở GND để tránh trùng địa chỉ ADS1115. |
-| `tmp117_not_ready`, `tsl2591_not_ready` | Chưa có kết quả hợp lệ. Chờ rồi gửi lại lệnh. |
-| `tmp117_read`, `tsl2591_read`, `tsl2591_write` | Giao dịch với thanh ghi thất bại. Kiểm tra nguồn và đường truyền I²C. |
-| `tsl2591_disable` | Không xác nhận được lệnh tắt TSL2591. Kiểm tra bus và nguồn cảm biến dù `all_off` báo hai LED đã tắt. Khi phiên đo đã kết thúc, `Stop` không thử tắt lại cảm biến. Lệnh `tsl2591` tiếp theo sẽ thử tắt sau khi xác nhận ID và trước khi bắt đầu đo. |
+| `Đã dừng đo vì USB CDC mất kết nối` | Bo thấy USB CDC không sẵn sàng liên tục ít nhất 1.000 ms. `usb_stop_ms` ghi thời điểm yêu cầu dừng. `uptime_ms` ghi lúc báo trạng thái. Kiểm tra cáp và kết nối USB với máy ảo nếu có. Giữ lại JSON nếu thấy `usb_stop_error`. |
+| `Bo khởi động lại` | Đọc `reset_reason` trong bản ghi trạng thái đầu tiên sau khởi động. Nếu là `brownout`, kiểm tra nguồn. Nếu là `panic` hoặc có `watchdog`, lưu thêm log khởi động. |
+| `Monitor đã kết nối lại và tự gửi Stop` | PlatformIO đã mở lại cổng trong khi trạng thái trước đó còn nhóm đang chạy. Cửa sổ Monitor có thể vẫn mở. |
 
-Lỗi đọc ADC trong lúc chạy định kỳ sẽ dừng lịch. Lỗi `adsregs`, thiếu ACK khi hỏi `status` hoặc không thấy địa chỉ ADC khi `scan` trong `optwatch` cũng làm dừng lịch. `Stop` có thể được xử lý giữa hai chuyển đổi. Chưa xác định độ trễ dừng trên bo.
+Để tách lỗi kết nối khỏi việc bật LED, dùng `Start OPT` và `Start TSL` trong 65 giây, rồi gửi `Stop`. Khi đã kiểm tra nhánh LED, thử `Start` trong cùng khoảng thời gian. Lịch bình thường đi từ LED 1 sang LED 2 rồi về LED 1, hai nhóm cảm biến vẫn ON. Gửi `Stop` khi kết thúc. Firmware không tự bật lại sau khi đã dừng vì mất kết nối.
 
-**Thay đổi cho chương trình đọc dữ liệu cũ** — `cycles` bằng 1, bỏ trường cảnh báo `over_2v` vì chưa có ngưỡng kiểm chứng. Chỉ những lệnh trong bảng được hỗ trợ. Firmware không gán bước sóng hay quy đổi sang độ hấp thụ hoặc nồng độ glucose.
+## Đọc kết quả và tìm lỗi
+
+- [Bộ lọc Monitor](monitor/filter_led_status.py) hiển thị số đo và lỗi ở các dòng riêng. Khi đọc trực tiếp qua USB, dữ liệu vẫn là JSON. OFF ở mục OPT hoặc TLS nghĩa là đã dừng lấy mẫu. Các mô-đun vẫn được cấp nguồn.
+- Sau lệnh hợp lệ và khi đổi pha, phản hồi JSON `led_test` có `led1`, `led2`, `opt_running` và `tsl_running`. `state`, `phase` và `all_off` chỉ phản ánh lịch LED và mức chân GPIO18, GPIO21. `ON` của cảm biến cho biết firmware đang theo dõi.
+- Mỗi dòng `opt101` có `raw` và `voltage_v`. Mỗi dòng `tsl2591` có `ambient_ch0`, `ambient_ch1` và `saturated`. Hai cảm biến gửi dòng riêng, cùng ghi mức LED và mốc xử lý `uptime_ms`. CH0 thu cả ánh sáng khả kiến và hồng ngoại. CH1 thu hồng ngoại. Ở thời gian tích phân 100 ms, firmware báo bão hòa từ [36.863 mã](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf#page=17).
+- `Start` kiểm tra ADS1115 trước khi bật LED và đọc thêm TMP117 một lần nếu có. Nếu thiếu ADS1115, firmware giữ LED tắt và vẫn thử TSL2591. Nếu thiếu TSL2591, LED và OPT vẫn có thể chạy. Đọc trạng thái từng nhóm trên dòng báo lỗi.
+- Lỗi đọc ADC trong khi chiếu làm dừng OPT và tắt LED. Lỗi TSL2591 chỉ dừng nhóm TSL. `tsl2591_disable` cho biết chưa xác nhận tắt cảm biến. Kiểm tra I²C rồi gửi lại `Stop TSL` hoặc `Stop`.
+- `led_gpio_readback` dừng cả ba nhóm. Kiểm tra chân LED rồi gửi `Stop` để xác nhận đã tắt. `unknown_command` báo cú pháp không hợp lệ. Xem [chi tiết hoạt động](../docs/ARCHITECTURE.md).

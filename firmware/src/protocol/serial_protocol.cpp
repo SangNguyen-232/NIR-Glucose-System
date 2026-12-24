@@ -28,45 +28,18 @@ static void addLedReport(JsonDocument &doc, const nir::LedStatus &status)
     addLedStatus(doc, status);
     addLedConfig(doc);
     doc["on_ms"] = nir::ledOnMs;
-    doc["cycles"] = 1;
+    doc["cycles"] = 0; // No cycle limit. The LED state indicates whether the schedule is active.
     doc["phase"] = status.phase;
     doc["active_gpio"] = status.activePin;
     doc["gpio_ok"] = state != nir::LedState::Fault;
     switch (state) {
         case nir::LedState::Idle: doc["state"] = "idle"; break;
         case nir::LedState::Running: doc["state"] = "running"; break;
-        case nir::LedState::Watching: doc["state"] = "watching"; break;
         case nir::LedState::Stopped: doc["state"] = "stopped"; break;
         case nir::LedState::Fault:
             doc["state"] = "fault";
             doc["error"] = "led_gpio_readback";
             break;
-    }
-}
-
-static void addOptReading(JsonObject out, const nir::Opt101Reading &reading)
-{
-    out["raw"] = reading.raw;
-    out["voltage_v"] = reading.volts();
-}
-
-static void addOptReading(JsonObject out, const nir::Opt101Stats &stats)
-{
-    out["mean_raw"] = stats.meanRaw;
-    out["voltage_v"] = stats.volts();
-    out["min_raw"] = stats.minRaw;
-    out["max_raw"] = stats.maxRaw;
-    out["stddev_raw"] = stats.stddevRaw;
-}
-
-template <typename Sample> static void addOptFrame(JsonDocument &doc, const nir::OpticalFrame<Sample> &frame)
-{
-    addLedConfig(doc);
-    addOptReading(doc["dark"].to<JsonObject>(), frame.dark);
-    for (uint8_t i = 0; i < nir::ledCount; ++i) {
-        JsonObject lit = doc[i == 0 ? "led1" : "led2"].to<JsonObject>();
-        addOptReading(lit, frame.lit[i]);
-        lit["delta_v"] = frame.lit[i].volts() - frame.dark.volts();
     }
 }
 
@@ -77,128 +50,65 @@ static void addHexWord(JsonDocument &doc, const char *key, uint16_t value)
     doc[key] = hex;
 }
 
-static void addOpt101(JsonDocument &doc, const nir::Reply &reply)
-{
-    doc["type"] = "opt101";
-    doc["phase"] = reply.leds.phase;
-    addLedStatus(doc, reply.leds);
-    if (!reply.error)
-        addOptReading(doc.as<JsonObject>(), reply.sample);
-    else if (strcmp(reply.error, "ads1115_config") == 0 || strcmp(reply.error, "ads1115_busy") == 0)
-        addHexWord(doc, "ads_config", reply.registers.config);
-}
-
-static void addScan(JsonDocument &doc, const nir::BusScan &scan)
-{
-    doc["type"] = "i2c_scan";
-    doc["sda_gpio"] = nir::sda;
-    doc["scl_gpio"] = nir::scl;
-    doc["sda_level"] = static_cast<int>(scan.sdaHigh);
-    doc["scl_level"] = static_cast<int>(scan.sclHigh);
-    JsonArray devices = doc["addresses"].to<JsonArray>();
-    for (uint8_t i = 0; i < scan.count; ++i) {
-        char hex[5];
-        snprintf(hex, sizeof(hex), "0x%02X", static_cast<unsigned>(scan.addresses[i]));
-        devices.add(hex);
-    }
-}
-
 nir::Command parse(const char *command)
 {
     using nir::Command;
-    if (strcasecmp(command, "Stop") == 0) return Command::Stop;
-    if (strcasecmp(command, "optwatch") == 0) return Command::Watch;
-    if (strcasecmp(command, "Start") == 0 || strcasecmp(command, "ledtest") == 0) return Command::Start;
-    if (strcasecmp(command, "ledstatus") == 0) return Command::LedStatus;
-    if (strcasecmp(command, "opt101") == 0) return Command::Opt101;
-    if (strcasecmp(command, "optmeasure") == 0) return Command::OptMeasure;
-    if (strcasecmp(command, "optavg") == 0) return Command::OptAverage;
-    if (strcasecmp(command, "ads1115") == 0) return Command::Diagnose;
-    if (strcasecmp(command, "adsregs") == 0) return Command::Registers;
-    if (strcasecmp(command, "tmp117") == 0) return Command::Tmp117;
-    if (strcasecmp(command, "tsl2591") == 0) return Command::Tsl2591;
-    if (strcasecmp(command, "scan") == 0) return Command::Scan;
-    if (strcasecmp(command, "status") == 0) return Command::Status;
+    const bool start = strncasecmp(command, "Start", 5) == 0;
+    if (!start && strncasecmp(command, "Stop", 4) != 0) return Command::Unknown;
+    const char *group = command + (start ? 5 : 4);
+    if (!*group) return start ? Command::Start : Command::Stop;
+    if (*group != ' ' && *group != '\t') return Command::Unknown;
+    group += strspn(group, " \t");
+    if (strcasecmp(group, "LED") == 0) return start ? Command::StartLed : Command::StopLed;
+    if (strcasecmp(group, "OPT") == 0) return start ? Command::StartOpt : Command::StopOpt;
+    if (strcasecmp(group, "TSL") == 0) return start ? Command::StartTsl : Command::StopTsl;
     return Command::Unknown;
 }
 
-void encode(const nir::Reply &reply, JsonDocument &doc)
+void encode(const nir::Reply &reply, JsonDocument &doc, const LinkEvents &events)
 {
-    using nir::Command;
+    using nir::Report;
     doc.clear();
     doc["uptime_ms"] = reply.uptimeMs;
     if (reply.error) doc["error"] = reply.error;
-    switch (reply.command) {
-        case Command::Start:
-        case Command::Stop:
-        case Command::LedStatus:
-        case Command::Watch: addLedReport(doc, reply.leds); break;
-        case Command::Opt101: addOpt101(doc, reply); break;
-        case Command::OptMeasure:
-            doc["type"] = "opt_measure";
-            doc["all_off"] = reply.leds.allOff();
-            if (!reply.error) addOptFrame(doc, reply.optical);
-            break;
-        case Command::OptAverage:
-            doc["type"] = "opt_avg";
-            if (!reply.error) doc["samples"] = nir::optAverageSamples;
-            doc["all_off"] = reply.leds.allOff();
-            if (!reply.error) addOptFrame(doc, reply.average);
-            break;
-        case Command::Diagnose:
-            doc["type"] = "ads1115";
-            doc["all_off"] = reply.leds.allOff();
-            if (!reply.error) {
-                doc["samples"] = nir::diagnosticSamples;
-                addOptReading(doc["a0"].to<JsonObject>(), reply.diagnostic.a0);
-                doc["a2_raw"] = reply.diagnostic.a2Raw;
-                doc["a3_raw"] = reply.diagnostic.a3Raw;
-            }
-            break;
-        case Command::Tmp117:
-            doc["type"] = "tmp117";
-            if (!reply.error) {
-                // Preserve every 1/128 degree step through JSON serialization.
-                char temperature[16];
-                snprintf(temperature, sizeof(temperature), "%.7f", static_cast<double>(reply.temperatureC));
-                doc["temperature_c"] = serialized(temperature);
-            }
-            break;
-        case Command::Tsl2591:
-            doc["type"] = "tsl2591";
-            doc["all_off"] = reply.leds.allOff();
-            if (!reply.error) {
-                doc["ambient_ch0"] = reply.ambient.ch0;
-                doc["ambient_ch1"] = reply.ambient.ch1;
-            }
-            break;
-        case Command::Registers: {
-            if (!reply.boot.busReady) break;
-            doc["type"] = "ads_regs";
-            addLedStatus(doc, reply.leds);
-            if (reply.error) break;
-            const auto &regs = reply.registers;
-            addHexWord(doc, "config", regs.config);
-            addHexWord(doc, "config_repeat", regs.configRepeat);
-            addHexWord(doc, "config_stop", regs.configStop);
-            addHexWord(doc, "lo_thresh", regs.lowThreshold);
-            addHexWord(doc, "hi_thresh", regs.highThreshold);
-            break;
-        }
-        case Command::Scan:
-            if (!reply.error) addScan(doc, reply.scan);
-            break;
-        case Command::Status:
-            if (reply.error) break;
-            doc["type"] = "status";
-            addLedStatus(doc, reply.leds);
-            doc["boot_blinks"] = reply.boot.blinks;
-            doc["ads1115_ack"] = reply.ads1115Ack;
+    if (reply.type == Report::None) return;
+    doc["opt_running"] = reply.optRunning;
+    doc["tsl_running"] = reply.tslRunning;
+    if (reply.tslError) doc["tsl_error"] = reply.tslError;
+
+    if (reply.type == Report::Led) {
+        addLedReport(doc, reply.leds);
+        if (events.resetReason) doc["reset_reason"] = events.resetReason;
+        if (events.usbStopped) doc["usb_stop_ms"] = events.usbStopMs;
+        if (events.usbStopError) doc["usb_stop_error"] = events.usbStopError;
+        if (reply.adsConfig) addHexWord(doc, "ads_config", reply.adsConfig);
+        if (reply.startupInfo) {
+            doc["boot_blinks"] = reply.bootBlinks;
             doc["sda_gpio"] = nir::sda;
             doc["scl_gpio"] = nir::scl;
-            addLedConfig(doc);
-            break;
-        case Command::Unknown: break;
+            if (reply.temperatureError) doc["temperature_error"] = reply.temperatureError;
+            else if (reply.hasTemperature) doc["temperature_c"] = reply.temperatureC;
+        }
+        return;
+    }
+
+    doc["phase"] = reply.leds.phase;
+    addLedStatus(doc, reply.leds);
+    if (reply.type == Report::Opt101) {
+        doc["type"] = "opt101";
+        if (!reply.error) {
+            doc["raw"] = reply.sample.raw;
+            doc["voltage_v"] = reply.sample.volts();
+        } else if (reply.adsConfig) {
+            addHexWord(doc, "ads_config", reply.adsConfig);
+        }
+    } else if (reply.type == Report::Tsl2591) {
+        doc["type"] = "tsl2591";
+        if (!reply.error) {
+            doc["ambient_ch0"] = reply.ambient.ch0;
+            doc["ambient_ch1"] = reply.ambient.ch1;
+            doc["saturated"] = reply.ambient.saturated();
+        }
     }
 }
 

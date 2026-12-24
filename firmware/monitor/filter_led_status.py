@@ -1,4 +1,4 @@
-"""Display LED phases and OPT101 samples without changing USB JSON."""
+"""Display LED phases and optical samples without changing USB JSON."""
 
 import json
 
@@ -32,27 +32,6 @@ def _valid_opt_sample(sample):
     return _valid_adc(counts) and _valid_voltage(counts, sample.get("voltage_v"))
 
 
-def _valid_opt_stats(sample):
-    if not isinstance(sample, dict) or "error" in sample:
-        return False
-    low, high = sample.get("min_raw"), sample.get("max_raw")
-    mean, sd = sample.get("mean_raw"), sample.get("stddev_raw")
-    return (
-        _valid_adc(low)
-        and _valid_adc(high)
-        and type(mean) in (int, float)
-        and low <= mean <= high
-        and type(sd) in (int, float)
-        and 0 <= sd <= high - low
-        and (sd == 0) == (low == high)
-        and _valid_voltage(mean, sample.get("voltage_v"))
-    )
-
-
-def _voltage(sample):
-    return f"{sample['voltage_v']:.6f} V"
-
-
 def _valid_led_config(event):
     count, pins = event.get("led_count"), event.get("led_gpio")
     return (
@@ -75,71 +54,33 @@ def _valid_led_phase(event):
     ) is (phase == 0)
 
 
-def _format_opt101(event, fallback):
-    if not _valid_led_phase(event) or not _valid_opt_sample(event):
+def _status_line(event):
+    opt, tsl = event.get("opt_running"), event.get("tsl_running")
+    if type(opt) is not bool or type(tsl) is not bool or not _valid_led_phase(event):
+        return None
+    # TLS is the requested display label. The device and commands still use TSL.
+    return (
+        f"LED 1: {event['led1']}, LED 2: {event['led2']} | "
+        f"OPT: {'ON' if opt else 'OFF'} | TLS: {'ON' if tsl else 'OFF'}\n"
+    )
+
+
+def _format_sample(event, fallback):
+    if not _valid_led_phase(event):
         return fallback
+    prefix = f"[{event['uptime_ms']} ms] "
+    if event["type"] == "opt101":
+        if not _valid_opt_sample(event):
+            return fallback
+        return f"{prefix}OPT101={event['voltage_v']:.6f} V | ADC={event['raw']}\n"
 
-    uptime, phase = event["uptime_ms"], event["phase"]
-    led1, led2 = event["led1"], event["led2"]
-    label = f"PHA {phase} | " if phase else ""
-    prefix = f"[{uptime} ms] {label}LED1={led1}, LED2={led2} | "
-    return f"{prefix}OPT101={_voltage(event)} | ADC={event['raw']}\n"
-
-
-def _format_capture(event, fallback):
-    uptime = event["uptime_ms"]
-    if event.get("all_off") is not True:
+    ch0, ch1 = event.get("ambient_ch0"), event.get("ambient_ch1")
+    if not all(type(x) is int and 0 <= x <= 65535 for x in (ch0, ch1)):
         return fallback
-    kind = event["type"]
-    averaged = kind != "opt_measure"
-    summary = ""
-    if averaged:
-        samples = event.get("samples")
-        if type(samples) is not int or samples != (100 if kind == "ads1115" else 8):
-            return fallback
-        summary = f"Trung bình {samples} mẫu | "
-    if kind == "ads1115":
-        a0, a2, a3 = event.get("a0"), event.get("a2_raw"), event.get("a3_raw")
-        if not _valid_opt_stats(a0) or not _valid_adc(a2) or not _valid_adc(a3):
-            return fallback
-        return (
-            f"[{uptime} ms] ADS1115 | {summary}A0 (OPT101)={_voltage(a0)}"
-            f" | SD={a0['stddev_raw']:.2f} mã ADC\n"
-            f"Chẩn đoán (mã ADC) | A0={a0['min_raw']}…{a0['max_raw']} | A2={a2} | A3={a3}\n"
-        )
-
-    if not _valid_led_config(event):
+    if type(event.get("saturated")) is not bool:
         return fallback
-    valid = _valid_opt_stats if averaged else _valid_opt_sample
-
-    def detail(sample):
-        return (
-            f"SD={sample['stddev_raw']:.2f} mã ADC"
-            if averaged
-            else f"ADC={sample['raw']}"
-        )
-
-    dark = event.get("dark")
-    if not valid(dark):
-        return fallback
-    background = dark["voltage_v"]
-    lines = [f"[{uptime} ms] OPT101 | {summary}Nền={_voltage(dark)} | {detail(dark)}"]
-    for key, label in (("led1", "LED1"), ("led2", "LED2")):
-        sample = event.get(key)
-        if not valid(sample):
-            return fallback
-        voltage, delta = sample["voltage_v"], sample.get("delta_v")
-        # Allow rounding at the displayed precision when checking the supplied delta.
-        expected = voltage - background
-        if (
-            type(delta) not in (int, float)
-            or not expected - 1e-6 <= delta <= expected + 1e-6
-        ):
-            return fallback
-        lines.append(
-            f"{label}={_voltage(sample)} | Trừ nền={delta:+.6f} V | {detail(sample)}"
-        )
-    return "\n".join(lines) + "\n"
+    warning = " BÃO HÒA" if event["saturated"] else ""
+    return f"{prefix}TSL2591 CH0={ch0} CH1={ch1}{warning}\n"
 
 
 class LedStatus(DeviceMonitorFilterBase):
@@ -147,21 +88,39 @@ class LedStatus(DeviceMonitorFilterBase):
     MAX_LINE = 2048  # Longer lines pass through untouched, including across reads.
     _pending = ""
     _passthrough = False
+    _opening = False
+    _running = False
+    _reopened = False
+    _initial_status = None
 
     def set_running_terminal(self, terminal):
         # PlatformIO attaches this same filter to both TX and RX.
-        if self.get_running_terminal() is terminal:
+        previous = self.get_running_terminal()
+        if previous is terminal:
             return
         super().set_running_terminal(terminal)
         self._pending = ""
         self._passthrough = False
-        terminal.serial.write(b"ledstatus\n")
+        self._opening = True
+        self._reopened = previous is not None and self._running
+        self._initial_status = None
+        # The terminal may attach after the boot message. Wait for the board's reply.
+        terminal.serial.write(b"Stop\n")
+
+    def echo(self, text):
+        # Enter was echoed before the write so a fast reply starts on a fresh line.
+        return "" if text == "\n" else text
 
     def tx(self, text):
         # send_on_enter buffers the line. Apply edits to Unicode characters before
         # miniterm encodes them as UTF-8, so an erased accent never reaches the MCU.
+        if text:
+            self._opening = False
         if not text.endswith("\n"):
             return text
+        terminal = self.get_running_terminal()
+        if terminal is not None and terminal.echo:
+            terminal.console.write("\n")
         line = text[:-1].removesuffix("\r")
         if line.startswith("\x1b[200~") and line.endswith("\x1b[201~"):
             line = line[6:-6]  # Terminal bracketed paste, only for a complete pair.
@@ -194,32 +153,32 @@ class LedStatus(DeviceMonitorFilterBase):
             self._passthrough = True
         return "".join(output)
 
-    @staticmethod
-    def _format(line):
+    def _format(self, line):
         raw = line + "\n"
         try:
             event = json.loads(line, object_pairs_hook=_unique_fields)
         except (ValueError, RecursionError):
             return raw
-        if not isinstance(event, dict) or "error" in event:
+        if not isinstance(event, dict):
             return raw
         if "gpio_ok" in event and event["gpio_ok"] is not True:
             return raw
         uptime = event.get("uptime_ms")
         if type(uptime) is not int or not 0 <= uptime <= 0xFFFFFFFF:
             return raw
-        if event.get("type") == "opt101":
-            return _format_opt101(event, raw)
-        if event.get("type") in ("opt_measure", "opt_avg", "ads1115"):
-            return _format_capture(event, raw)
+        if event.get("type") in ("opt101", "tsl2591"):
+            if "error" in event:
+                return (_status_line(event) or "") + raw
+            return _format_sample(event, raw)
         if (
             event.get("type") != "led_test"
-            or not _valid_led_phase(event)
             or not _valid_led_config(event)
             or "gpio_ok" not in event
         ):
             return raw
-        led1, led2 = event["led1"], event["led2"]
+        status = _status_line(event)
+        if status is None:
+            return raw
         state = event.get("state")
         phase = event["phase"]
         active, duration, cycles = (
@@ -234,17 +193,32 @@ class LedStatus(DeviceMonitorFilterBase):
             or type(duration) is not int
             or duration <= 0
             or type(cycles) is not int
-            or cycles != 1
+            or cycles not in (0, 1)  # Continuous or the earlier single-pass firmware.
         ):
             return raw
-        if state == "running":
-            heading = f"PHA {phase}\n"
-        elif state == "watching":
-            heading = "OPT101 mỗi giây\n"
-        elif state == "idle":
-            heading = ""
-        elif state == "stopped":
-            heading = "ĐÃ DỪNG\n"
-        else:
+        if state not in ("idle", "running", "stopped"):
             return raw
-        return f"{heading}LED1={led1}, LED2={led2}\n"
+        notice = ""
+        if "usb_stop_ms" in event:
+            stopped = event["usb_stop_ms"]
+            if type(stopped) is not int or not 0 <= stopped <= 0xFFFFFFFF:
+                return raw
+            notice += f"[{stopped} ms] Đã dừng đo vì USB CDC mất kết nối.\n"
+        if "reset_reason" in event:
+            reason = event["reset_reason"]
+            if not isinstance(reason, str) or not reason.isprintable():
+                return raw
+            if not self._opening or self._reopened or reason != "power_on":
+                notice += f"[{uptime} ms] Bo khởi động lại (reset_reason={reason}).\n"
+        if self._reopened:
+            notice += "Monitor đã kết nối lại và tự gửi Stop.\n"
+            self._reopened = False
+        self._running = bool(phase or event["opt_running"] or event["tsl_running"])
+        if any(key in event for key in ("error", "tsl_error", "temperature_error", "usb_stop_error")):
+            return notice + status + raw
+        # The boot report and automatic Stop can both arrive at connection time.
+        if self._opening:
+            if status == self._initial_status:
+                return notice
+            self._initial_status = status
+        return notice + status

@@ -1,8 +1,10 @@
 #pragma once
 
 #include "app/acquisition.h"
-#include "drivers/ads1115.h"
+#include "app/command.h"
+#include "app/schedule.h"
 #include "drivers/tsl2591.h"
+#include "services/samples.h"
 
 namespace nir {
 
@@ -22,24 +24,24 @@ struct LedStatus {
 };
 
 struct Reply {
-    Command command;
+    Report type;
     uint32_t uptimeMs;
     const char *error;
+    const char *tslError;
     LedStatus leds;
-    BootInfo boot;
-    bool ads1115Ack;
-    float temperatureC;
-    tsl2591::Ambient ambient;
-    BusScan scan;
-    ads1115::Registers registers;
+    bool optRunning, tslRunning;
     Opt101Reading sample;
-    Opt101Frame optical;
-    Opt101AvgFrame average;
-    AdsDiagnostic diagnostic;
+    tsl2591::Ambient ambient;
+    uint16_t adsConfig;
+    bool startupInfo, hasTemperature;
+    uint8_t bootBlinks;
+    const char *temperatureError;
+    float temperatureC;
 };
 
-// False defers the response to pollCapture(). Stop drops any pending group.
-bool execute(Command command, BootInfo boot, Reply &reply);
-LedStatus ledStatus();
+void execute(Command command, BootInfo boot, Reply &reply);
+const char *stopAll();
+Reply ledReport();
+bool pollStream(Reply &reply);
 
 } // namespace nir

@@ -1,10 +1,12 @@
 # Đối chiếu firmware với thiết kế NIR
 
-**Chưa có PCB thật để kiểm thử.** Bảng dưới ghi các kết nối trên bản vẽ và chân mà phần mềm dự định điều khiển. Tên mạng trong KiCad xác định đường nối bên trong PCB. Để xác nhận dây từ Yolo UNO tới từng chân cần đo thông mạch trên bộ cáp thực tế.
+Bảng dưới ghi các kết nối trên bản vẽ và chân mà phần mềm sử dụng. Tên mạng trong KiCad xác định đường nối bên trong PCB. Để xác nhận dây từ Yolo UNO tới từng chân cần đo thông mạch trên bộ cáp thực tế.
 
 ## Giao diện đang triển khai
 
 Đối chiếu [cấu hình bo](../../firmware/include/config/yolo_uno.h), [điều khiển GPIO](../../firmware/src/hal/leds.cpp) và [trình điều khiển ADS1115](../../firmware/src/drivers/ads1115.cpp) với `03_Linh_kien/Netlist.xml` và bảng chân ở Chương 6 của CO4041. Số sau dấu chấm là chân **đầu nối hoặc đế mô-đun**. [Sơ đồ đấu nối](So-do-ket-noi-Yolo-UNO-NIR.pdf) minh họa thứ tự dây dự kiến. Tên tệp cấu hình cũ ở chân trang PDF đã được thay bằng `yolo_uno.h` trong mã nguồn.
+
+Để thử riêng đường thu trên sơ đồ PDF, gửi `Stop`, sau đó `Start OPT` cho J4/U1 và `Start TSL` cho J7. Gửi `Stop` khi kết thúc.
 
 | Giao diện | Kết nối theo hồ sơ | Ý nghĩa đối với firmware |
 | --- | --- | --- |
@@ -12,12 +14,12 @@
 | J2.1 | `LED1_EN` tới Q4, nhánh J8 có nhãn 940 nm | Kênh thứ nhất dùng GPIO18. |
 | J2.2 | `LED2_EN` tới Q5, nhánh J9 có nhãn 850 nm | Kênh thứ hai dùng GPIO21. |
 | J2.3, J2.4 và J5 | J2.3 để hở, J2.4 GND. J5.1 +5V cấp cho nhánh phát và qua R27 tới +5VA, J5.2 GND | Hai nguồn dùng chung GND. Mức GPIO chỉ cho biết trạng thái điều khiển. |
-| J4, OPT101 | J4.1 +3V3, J4.2/5/6 GND. J4.3 và J4.4 nối chung tại `OPT_OUT`, qua R28 (470 Ω) tới U1.7. C14 (100 nF) nối U1.7 xuống GND | Cả hai lượt chiếu sáng cùng đọc AIN0. Để kiểm tra đường thu cần đối chiếu điện áp ở hai phía R28. |
+| J4, OPT101 | J4.1 +3V3, J4.2/5/6 GND. J4.3 và J4.4 nối chung tại `OPT_OUT`, qua R28 (470 Ω) tới U1.7. C14 (100 nF) nối U1.7 xuống GND | `Start OPT` đọc AIN0 cả khi bật và tắt LED. Để kiểm tra đường thu cần đối chiếu điện áp ở hai phía R28. |
 | U1, ADS1115 | U1.1 và U1.5 (ADDR) nối +3V3, U1.2 GND, U1.6 (ALERT/RDY) để hở, U1.9 và U1.10 nối GND | Địa chỉ 7 bit `0x49`. Phần mềm đọc trạng thái chuyển đổi qua I²C. AIN2 và AIN3 là hai điểm kiểm tra gần 0 V theo thiết kế. |
-| J6, TMP117 (tùy chọn) | J6.1 +3V3, J6.2 GND, J6.3 SCL, J6.4 SDA | Lệnh `tmp117` dùng địa chỉ `0x48` khi ADD0 trên mô-đun nối GND. |
-| J7, TSL2591 (tùy chọn) | J7.1 +3V3, J7.2 GND, J7.3 SCL, J7.4 SDA | Lệnh `tsl2591` dùng địa chỉ `0x29`. |
+| J6, TMP117 (tùy chọn) | J6.1 +3V3, J6.2 GND, J6.3 SCL, J6.4 SDA | `Start` đọc một lần tại `0x48` khi ADD0 trên mô-đun nối GND. |
+| J7, TSL2591 (tùy chọn) | J7.1 +3V3, J7.2 GND, J7.3 SCL (GPIO12), J7.4 SDA (GPIO11). Để hở INT. | [Đọc tại `0x29`](../../firmware/README.md) bằng `Start TSL` mỗi giây. Gửi `Stop TSL` để dừng riêng J7. |
 
-**Thứ tự chân J6 và J7 khác J1.** Cả ba đầu nối dùng chung bus I²C. Trước khi cấp nguồn, kiểm tra điện trở kéo lên và chân ADD0 của TMP117. Nối ADD0 lên +3V3 sẽ làm TMP117 trùng địa chỉ `0x49` với ADS1115. Lệnh `scan` chỉ cho biết địa chỉ có phản hồi, không phát hiện được hai thiết bị dùng chung địa chỉ.
+**Thứ tự chân J6 và J7 khác J1.** Cả ba đầu nối dùng chung bus I²C. Trước khi cấp nguồn, kiểm tra điện trở kéo lên và chân ADD0 của TMP117. Nối ADD0 lên +3V3 sẽ làm TMP117 trùng địa chỉ `0x49` với ADS1115. Một địa chỉ có phản hồi vẫn có thể do hai thiết bị dùng chung địa chỉ.
 
 Hai đường LED tác động mức thấp. R21 và R22 kéo lên +3V3. Nhãn cổng `D10-D9` trên J2 chưa đủ để suy ra thứ tự dây. Chỉ gán tên nhánh trên một bản ghi sau khi đối chiếu cáp và dòng qua R1, R2. Các bước sóng trong bảng là nhãn thiết kế. Hồ sơ chưa xác nhận mã LED được lắp hoặc phổ phát.
 
@@ -48,7 +50,7 @@ Ba chương trình trong hồ sơ chạy riêng theo `00_Huong_dan.md`. Với `d
 
 **ERC và DRC** được đọc từ các báo cáo KiCad 10.0.8 có sẵn trong `04_Kiem_tra`. Chưa chạy lại hai phép kiểm tra này. Cả hai báo cáo DRC ghi 0 vi phạm theo các quy tắc đã bật. ERC ghi 0 lỗi và **5 cảnh báo** `lib_symbol_mismatch` của LM324 tại U2. Hồ sơ `Doi_chung_U2` ghi nhận danh sách kết nối 179 chân giữ nguyên qua ba lượt đối chứng. Cần rà lại ký hiệu và thư viện khi xuất bản thiết kế tiếp theo.
 
-## Việc cần làm khi có PCB
+## Kiểm tra trên PCB
 
 1. Khi ngắt nguồn, kiểm tra đúng phiên bản bo, chiều đầu nối, thứ tự cáp J1/J2/J5, chân mô-đun J4/U1 và cấu hình linh kiện đã lắp.
 2. Ghi điện áp hai đường nguồn, mức nghỉ và sườn tín hiệu I²C. Kiểm tra từng nhánh từ lúc khởi động, khi bật, khi chuyển kênh và khi dừng. Đo riêng sụt áp trên R1, R2 và kiểm tra nhánh J10 còn để ngỏ.
