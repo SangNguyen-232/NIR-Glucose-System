@@ -132,7 +132,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(monitor.rx(raw[:30]), "")
         lines = monitor.rx(raw[30:]).splitlines()
         self.assertEqual(len(lines), 2)
-        for field in ("TSL2591", "CH0=36863", "CH1=1234", "BÃO HÒA"):
+        for field in ("TSL2591", "CH0=36863", "CH1=1234", "SATURATED"):
             self.assertIn(field, lines[0])
         for field in ("OPT101", "0.012500 V", "ADC=100"):
             self.assertIn(field, lines[1])

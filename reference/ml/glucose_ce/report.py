@@ -26,8 +26,8 @@ def figures(out, y, predictions, baseline, paired, spectrum):
     ax.set(
         yticks=range(len(all_pairs)),
         yticklabels=list(all_pairs),
-        xlabel="RMSE mô hình − RMSE mốc so sánh (mg/dL)",
-        title="Chênh lệch RMSE trên phổ DataverseNO và khoảng bootstrap theo nhóm",
+        xlabel="Model RMSE − Baseline RMSE (mg/dL)",
+        title="RMSE Difference on DataverseNO Spectra with Group Bootstrap Intervals",
     )
     fig.savefig(out / "paired_baseline.png", dpi=180)
     plt.close(fig)
@@ -44,14 +44,14 @@ def figures(out, y, predictions, baseline, paired, spectrum):
         rows, columns, figsize=(4 * columns, 4 * rows), layout="constrained", squeeze=False
     )
     for ax, (name, prediction) in zip(axes.flat, all_predictions.items()):
-        ax.scatter(y, prediction, s=12, alpha=0.7, label="Ước lượng")
-        ax.plot([low, high], [low, high], "k--", label="Trùng với nhãn")
-        ax.axhline(baseline[0], color="gray", linestyle=":", label="Trung bình tập fit")
-        ax.set(xlabel="Nhãn (mg/dL)", ylabel="Ước lượng (mg/dL)", title=name)
+        ax.scatter(y, prediction, s=12, alpha=0.7, label="Estimate")
+        ax.plot([low, high], [low, high], "k--", label="Identity (y = x)")
+        ax.axhline(baseline[0], color="gray", linestyle=":", label="Fit-partition mean")
+        ax.set(xlabel="Reference (mg/dL)", ylabel="Estimate (mg/dL)", title=name)
     for ax in list(axes.flat)[len(all_predictions) :]:
         ax.remove()
     axes.flat[0].legend(fontsize=7)
-    fig.suptitle("Ước lượng trên tập test của DataverseNO")
+    fig.suptitle("Predictions on the DataverseNO Test Partition")
     fig.savefig(out / "all_test_predictions.png", dpi=180)
     plt.close(fig)
 
@@ -79,11 +79,14 @@ def write_report(
     selected_pair = paired[selected]
     ci = selected_pair["intervals"]["rmse_mg_dl"]
     if ci["high"] < 0:
-        interpretation = "Khoảng chênh lệch RMSE nằm dưới 0, nghiêng về mô hình."
+        interpretation = "The RMSE difference interval lies below 0, favoring the model."
     elif ci["low"] > 0:
-        interpretation = "Khoảng chênh lệch RMSE nằm trên 0, nghiêng về mốc so sánh."
+        interpretation = "The RMSE difference interval lies above 0, favoring the baseline."
     else:
-        interpretation = "Khoảng chênh lệch RMSE chứa 0, chưa đủ căn cứ kết luận sai số giảm."
+        interpretation = (
+            "The RMSE difference interval includes 0; "
+            "there is insufficient evidence of an error reduction."
+        )
     metrics = [_metric_row(r["algorithm"], r) for r in rows]
     metrics.append(_metric_row(spectrum["algorithm"], spectrum["metrics"]))
     pairs = {**paired, spectrum["algorithm"]: spectrum["paired_baseline"]}
@@ -94,34 +97,34 @@ def write_report(
     ]
     metric = selected_pair["model_metrics"]
     doi = metadata["dataset_doi"]
-    text = f"""# So sánh mô hình trên phổ dung dịch của DataverseNO
+    text = f"""# Model Comparison on DataverseNO Aqueous Spectra
 
-[Nguồn của S. S. Fuglerud, phiên bản {metadata["dataset_version"]}](https://doi.org/{doi}) · {metadata["license"]}. Ba đầu vào là độ hấp thụ (AU) tại 850, 940 và 1050 nm của máy quang phổ nguồn. Nhãn nồng độ dung dịch được đổi từ mmol/L sang mg/dL với hệ số {metadata["mg_dl_per_mmol_l"]}.
+[Source by S. S. Fuglerud, version {metadata["dataset_version"]}](https://doi.org/{doi}) · {metadata["license"]}. The three inputs are absorbances (AU) at 850, 940, and 1050 nm from the source spectrometer. Prepared solution glucose labels are converted from mmol/L to mg/dL using a factor of {metadata["mg_dl_per_mmol_l"]}.
 
-Tập fit có {len(splits["fit"])} dòng và tập tune có {len(splits["tune"])} dòng. Tập test có {metric["n"]} dòng thuộc {selected_pair["n_groups"]} nhóm thành phần trong một ngày. Các nhóm được tách trước khi học hệ số. Quy tắc chọn trên tập tune giữ **{selected}** trong lần chạy này. Kết quả test từng được xem trước khi sửa quy tắc xử lý hòa điểm, nên đây là đánh giá hồi cứu.
+The fit partition contains {len(splits["fit"])} rows and the tune partition contains {len(splits["tune"])} rows. The test partition contains {metric["n"]} rows across {selected_pair["n_groups"]} composition groups acquired on a single day. Composition groups were separated before fitting coefficients. The tuning selection rule retained **{selected}** in this run. Historical test results were inspected before revising the tie-breaking rule, so this is a retrospective evaluation.
 
-## Sai số trên tập test
+## Test-Set Errors
 
-MAE, RMSE và độ lệch trung bình tính theo mg/dL. Sai số có dấu bằng ước lượng trừ nhãn. MARD dùng {metric["mard_n"]} nhãn dương và loại {metric["mard_excluded_zero_reference_n"]} nhãn bằng 0 khỏi riêng phép tính này.
+MAE, RMSE, and mean bias are reported in mg/dL. Signed error is defined as estimate minus reference. MARD uses the {metric["mard_n"]} positive reference labels and excludes {metric["mard_excluded_zero_reference_n"]} zero-reference labels from that metric only.
 
-| Phương pháp | MAE | RMSE | Độ lệch | MARD (%) | Số ước lượng âm |
+| Method | MAE | RMSE | Bias | MARD (%) | Negative Estimates |
 | --- | ---: | ---: | ---: | ---: | ---: |
 {chr(10).join(metrics)}
 
-Hai phép thử thăm dò được tách khỏi lựa chọn giữa OLS, Ridge, PLS và SVR-RBF. OLS có thêm nhiệt độ dùng trung vị tập fit ({median:.4f} °C) cho các dòng thiếu nhiệt độ nguồn ({missing["fit"]} fit, {missing["tune"]} tune, {missing["test"]} test). PLS toàn phổ dùng {spectrum["channels"]} bước sóng và {spectrum["n_components"]} thành phần.
+Two exploratory analyses are kept separate from the selection among OLS, Ridge, PLS, and SVR-RBF. OLS with source temperature uses the fit-partition median ({median:.4f} °C) for rows missing source temperature ({missing["fit"]} fit, {missing["tune"]} tune, {missing["test"]} test). Full-spectrum PLS uses all {spectrum["channels"]} wavelengths and {spectrum["n_components"]} components.
 
-## Chênh lệch so với trung bình tập fit
+## Difference Versus Fit-Partition Mean Baseline
 
-Mốc cố định là {baseline_value:.4f} mg/dL. Mỗi lượt bootstrap lấy lại nguyên nhóm thành phần có hoàn lại và dùng cùng các dòng cho cả hai phía. Δ là sai số của mô hình trừ sai số của mốc. Khoảng trong ngoặc vuông dùng phân vị bootstrap, đơn vị mg/dL.
+The fixed baseline is {baseline_value:.4f} mg/dL. Each bootstrap draw resamples whole composition groups with replacement and evaluates both sides on the exact same rows. Δ is model error minus baseline error. Bracketed intervals are percentile bootstrap intervals in mg/dL.
 
-| Phương pháp | Lượt | Mức | ΔMAE [cận dưới, cận trên] | ΔRMSE [cận dưới, cận trên] |
+| Method | Draws | Coverage | ΔMAE [low, high] | ΔRMSE [low, high] |
 | --- | ---: | ---: | --- | --- |
 {chr(10).join(differences)}
 
-**{selected}** có ΔRMSE = {selected_pair["observed_difference"]["rmse_mg_dl"]:.4f} mg/dL. {interpretation} Các khoảng chỉ phản ánh việc lấy lại nhóm trên dữ liệu đã quan sát với hệ số cố định. Chưa có đánh giá giữa nhiều ngày test hoặc trên thiết bị khác.
+**{selected}** has ΔRMSE = {selected_pair["observed_difference"]["rmse_mg_dl"]:.4f} mg/dL. {interpretation} These intervals reflect only group resampling on the observed data with fixed coefficients; they do not assess multi-day test variability or transfer to other hardware.
 
-![Chênh lệch sai số](paired_baseline.png)
+![Paired error difference](paired_baseline.png)
 
-![Ước lượng và nhãn](all_test_predictions.png)
+![Estimates versus reference labels](all_test_predictions.png)
 """
-    (Path(out) / "REPORT.vi.md").write_text(text, encoding="utf-8", newline="\n")
+    (Path(out) / "REPORT.md").write_text(text, encoding="utf-8", newline="\n")

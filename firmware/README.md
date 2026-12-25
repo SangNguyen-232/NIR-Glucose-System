@@ -1,52 +1,52 @@
-# Điều khiển Serial cho Yolo UNO
+# Serial Control Protocol for Yolo UNO
 
-Mở [PlatformIO Serial Monitor](../docs/GUIDE.md) ở **115200 baud**. Khi khởi động, firmware tắt hai LED và chưa lấy mẫu. Mỗi lần mở hoặc kết nối lại, Monitor tự gửi `Stop` một lần. Thao tác này dừng cả phiên đo đang chạy nếu có. Khi bo xác nhận đã dừng, Monitor hiện một dòng.
+Open the [PlatformIO Serial Monitor](../GUIDE.md#65-flashing-and-monitoring-on-yolo-uno-hardware) at **115200 baud** (`LF` line ending). On boot, the firmware keeps both LEDs off and leaves all sensors stopped. Every time the Monitor opens or reconnects, it automatically sends `Stop` once to halt any active acquisition. Once the board confirms the stopped state, the Monitor prints:
 
 ```text
 LED 1: OFF, LED 2: OFF | OPT: OFF | TLS: OFF
 ```
 
-Gõ một lệnh rồi nhấn Enter. Không phân biệt chữ hoa, chữ thường. Sau mỗi lệnh và khi chuyển LED, Monitor cập nhật bốn trạng thái. Nhãn `TLS` hiển thị trạng thái đọc TSL2591. Dùng `TSL` khi nhập lệnh. Kiểm tra [dây và nguồn](../docs/hardware/HARDWARE.md) trước khi bật LED.
+Type a command and press Enter. Commands are case-insensitive. After each command and on every LED phase transition, the Monitor updates all four indicators. Note that the display label `TLS` shows the `TSL2591` state, whereas commands use `TSL`. Verify [wiring and power rails](../docs/hardware/HARDWARE.md) before enabling LEDs.
 
-| Phạm vi | Bắt đầu | Dừng | Hoạt động |
+| Scope | Start | Stop | Behavior |
 | --- | --- | --- | --- |
-| Toàn bộ | `Start` | `Stop` | Chạy luân phiên hai LED liên tục và đọc cả hai cảm biến. `Stop` hủy mọi tác vụ và tắt hai LED. |
-| Hai LED | `Start LED` | `Stop LED` | LED 1 sáng 30 giây, sau đó LED 2 sáng 30 giây. Lặp lại từ LED 1 cho đến khi dừng. Có thể thử khi chưa cắm cảm biến. |
-| OPT101 + ADS1115 | `Start OPT` | `Stop OPT` | Đọc AIN0 mỗi giây, gửi mã ADC và điện áp. |
-| TSL2591 | `Start TSL` | `Stop TSL` | Đọc CH0 và CH1 mỗi giây, báo bão hòa nếu có. |
+| All groups | `Start` | `Stop` | Alternates both LEDs continuously and polls both sensors. `Stop` halts all tasks and turns both LEDs off. |
+| Dual LEDs | `Start LED` | `Stop LED` | Turns LED 1 on for 30 s, then LED 2 on for 30 s, repeating indefinitely until stopped. Works without `I2C` sensors attached. |
+| OPT101 + ADS1115 | `Start OPT` | `Stop OPT` | Samples `AIN0` every 1 s, reporting raw ADC counts and voltage. |
+| TSL2591 | `Start TSL` | `Stop TSL` | Reads `CH0` and `CH1` every 1 s and flags saturation if reached. |
 
-**Mỗi lệnh riêng chỉ đổi nhóm được chọn.** Với cả `Start` và `Start LED`, LED 1 bật ở các mốc 0, 60, 120 giây và LED 2 bật ở các mốc 30, 90, 150 giây. Gửi lại lệnh đang chạy giữ nguyên lịch. `Stop LED` tắt cả hai LED và các cảm biến đang chạy tiếp tục đọc nền.
+**Group-specific commands affect only their target group.** Under both `Start` and `Start LED`, LED 1 activates at 0, 60, 120 s, and LED 2 activates at 30, 90, 150 s. Re-sending a start command for a group that is already running preserves its existing schedule. `Stop LED` turns both LEDs off while any running sensors continue sampling background levels.
 
-## Thử từng phần
+## Step-by-Step Group Verification
 
-1. Mở Monitor và chờ cả bốn mục hiện OFF.
-2. Gửi `Start OPT` rồi `Start TSL` để xem hai cảm biến khi tắt LED.
-3. Gửi `Start LED` để so sánh số đo khi chiếu sáng. Sau khi thấy LED 1 bật lại ở giây thứ 60, gửi `Stop LED` để trở về nền.
-4. Gửi `Stop OPT` để chỉ xem TSL2591. Cuối cùng gửi `Stop` và chờ cả bốn giá trị về OFF trước khi đóng Monitor.
+1. Open the Serial Monitor and wait until all four indicators show `OFF`.
+2. Send `Start OPT` and `Start TSL` to inspect baseline sensor output with both LEDs off.
+3. Send `Start LED` to compare readings under illumination. After observing LED 1 turn back on at 60 s, send `Stop LED` to return to dark baseline.
+4. Send `Stop OPT` to observe `TSL2591` alone. Finally, send `Stop` and confirm all four indicators return to `OFF` before closing the Monitor.
 
-Ví dụ sau khi dừng riêng hai LED, cả hai cảm biến vẫn hoạt động.
+Example status line after stopping only the LEDs while both sensors continue running:
 
 ```text
 LED 1: OFF, LED 2: OFF | OPT: ON | TLS: ON
 ```
 
-## Khi cả bốn mục tự chuyển OFF
+## Diagnosing Unexpected All-OFF Transitions
 
-Mốc `[... ms]` tính từ khi bo khởi động. Hãy tính 30 giây từ khi LED 1 bật để xác định lúc chuyển sang LED 2. Nếu cả bốn mục tắt trước mốc đó, xem các dòng ngay trước OFF.
+Timestamps `[... ms]` measure board uptime since boot. Measure 30 seconds from when LED 1 turns on to expect the transition to LED 2. If all four indicators switch to `OFF` unexpectedly, inspect the notice printed immediately above the `OFF` line:
 
-| Thông báo | Cách kiểm tra |
+| Monitor Notice | What to Check |
 | --- | --- |
-| `Đã dừng đo vì USB CDC mất kết nối` | Bo thấy USB CDC không sẵn sàng liên tục ít nhất 1.000 ms. `usb_stop_ms` ghi thời điểm yêu cầu dừng. `uptime_ms` ghi lúc báo trạng thái. Kiểm tra cáp và kết nối USB với máy ảo nếu có. Giữ lại JSON nếu thấy `usb_stop_error`. |
-| `Bo khởi động lại` | Đọc `reset_reason` trong bản ghi trạng thái đầu tiên sau khởi động. Nếu là `brownout`, kiểm tra nguồn. Nếu là `panic` hoặc có `watchdog`, lưu thêm log khởi động. |
-| `Monitor đã kết nối lại và tự gửi Stop` | PlatformIO đã mở lại cổng trong khi trạng thái trước đó còn nhóm đang chạy. Cửa sổ Monitor có thể vẫn mở. |
+| `Acquisition stopped because USB CDC disconnected.` | The board observed USB CDC unavailable continuously for at least 1,000 ms. `usb_stop_ms` records when the stop was triggered; `uptime_ms` records when the status was sent. Check the USB cable and any VM/USB passthrough. Preserve the raw JSON if `usb_stop_error` is present. |
+| `Board restarted (reset_reason=...)` | Check `reset_reason` in the first status record after reboot. If `brownout`, inspect the power supply. If `panic` or any `watchdog` reason appears, capture the full boot log. |
+| `Monitor reconnected and automatically sent Stop.` | PlatformIO reopened the serial port while at least one group was previously running (the Monitor terminal may stay open during a reconnect). |
 
-Để tách lỗi kết nối khỏi việc bật LED, dùng `Start OPT` và `Start TSL` trong 65 giây, rồi gửi `Stop`. Khi đã kiểm tra nhánh LED, thử `Start` trong cùng khoảng thời gian. Lịch bình thường đi từ LED 1 sang LED 2 rồi về LED 1, hai nhóm cảm biến vẫn ON. Gửi `Stop` khi kết thúc. Firmware không tự bật lại sau khi đã dừng vì mất kết nối.
+To separate USB link instability from LED power draw, run `Start OPT` and `Start TSL` for 65 seconds and then send `Stop`. Once the LED branches are verified, run `Start` for the same duration. Normal operation transitions LED 1 -> LED 2 -> LED 1 while both sensor flags remain `ON`. Always send `Stop` when done; the firmware never restarts automatically after a disconnect stop.
 
-## Đọc kết quả và tìm lỗi
+## Interpreting Output and Errors
 
-- [Bộ lọc Monitor](monitor/filter_led_status.py) hiển thị số đo và lỗi ở các dòng riêng. Khi đọc trực tiếp qua USB, dữ liệu vẫn là JSON. OFF ở mục OPT hoặc TLS nghĩa là đã dừng lấy mẫu. Các mô-đun vẫn được cấp nguồn.
-- Sau lệnh hợp lệ và khi đổi pha, phản hồi JSON `led_test` có `led1`, `led2`, `opt_running` và `tsl_running`. `state`, `phase` và `all_off` chỉ phản ánh lịch LED và mức chân GPIO18, GPIO21. `ON` của cảm biến cho biết firmware đang theo dõi.
-- Mỗi dòng `opt101` có `raw` và `voltage_v`. Mỗi dòng `tsl2591` có `ambient_ch0`, `ambient_ch1` và `saturated`. Hai cảm biến gửi dòng riêng, cùng ghi mức LED và mốc xử lý `uptime_ms`. CH0 thu cả ánh sáng khả kiến và hồng ngoại. CH1 thu hồng ngoại. Ở thời gian tích phân 100 ms, firmware báo bão hòa từ [36.863 mã](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf#page=17).
-- `Start` kiểm tra ADS1115 trước khi bật LED và đọc thêm TMP117 một lần nếu có. Nếu thiếu ADS1115, firmware giữ LED tắt và vẫn thử TSL2591. Nếu thiếu TSL2591, LED và OPT vẫn có thể chạy. Đọc trạng thái từng nhóm trên dòng báo lỗi.
-- Lỗi đọc ADC trong khi chiếu làm dừng OPT và tắt LED. Lỗi TSL2591 chỉ dừng nhóm TSL. `tsl2591_disable` cho biết chưa xác nhận tắt cảm biến. Kiểm tra I²C rồi gửi lại `Stop TSL` hoặc `Stop`.
-- `led_gpio_readback` dừng cả ba nhóm. Kiểm tra chân LED rồi gửi `Stop` để xác nhận đã tắt. `unknown_command` báo cú pháp không hợp lệ. Xem [chi tiết hoạt động](../docs/ARCHITECTURE.md).
+- The [Monitor filter](monitor/filter_led_status.py) formats sensor readings and notices on separate lines while leaving the raw wire format over USB as newline-delimited JSON. `OPT: OFF` or `TLS: OFF` means polling is stopped; the hardware modules remain powered.
+- After any valid command or phase switch, the `led_test` JSON record includes `led1`, `led2`, `opt_running`, and `tsl_running`. The `state`, `phase`, and `all_off` fields reflect only the LED schedule and `GPIO18`/`GPIO21` readback. Sensor `ON` indicates the firmware is actively polling that sensor.
+- Each `opt101` JSON record carries `raw` and `voltage_v`. Each `tsl2591` JSON record carries `ambient_ch0`, `ambient_ch1`, and `saturated`. Both sensors transmit independent lines stamped with LED levels and `uptime_ms`. `CH0` measures visible + IR light; `CH1` measures IR. At the 100 ms integration setting, saturation is flagged at or above [36,863 counts](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf#page=17) (displayed as `SATURATED` in the Monitor).
+- Global `Start` verifies `ADS1115` before turning on LEDs and performs a one-shot `TMP117` temperature read if present at `0x48`. If `ADS1115` is missing, LEDs stay off while `TSL2591` is still attempted. If `TSL2591` is missing, LEDs and `OPT` can still run. Check each group's status on error lines.
+- An `ADS1115` conversion error while illuminating stops both `OPT` and LEDs. A `TSL2591` error stops only `TSL`. Error `tsl2591_disable` means the sensor power-down write failed; inspect `I2C` and re-send `Stop TSL` or `Stop`.
+- Error `led_gpio_readback` halts all three groups and latches `Fault`. Inspect the LED control pins and send `Stop` to confirm both outputs return `HIGH`. `unknown_command` indicates invalid syntax. See [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for internal details.

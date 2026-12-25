@@ -79,7 +79,7 @@ def _format_sample(event, fallback):
         return fallback
     if type(event.get("saturated")) is not bool:
         return fallback
-    warning = " BÃO HÒA" if event["saturated"] else ""
+    warning = " SATURATED" if event["saturated"] else ""
     return f"{prefix}TSL2591 CH0={ch0} CH1={ch1}{warning}\n"
 
 
@@ -203,15 +203,15 @@ class LedStatus(DeviceMonitorFilterBase):
             stopped = event["usb_stop_ms"]
             if type(stopped) is not int or not 0 <= stopped <= 0xFFFFFFFF:
                 return raw
-            notice += f"[{stopped} ms] Đã dừng đo vì USB CDC mất kết nối.\n"
+            notice += f"[{stopped} ms] Acquisition stopped because USB CDC disconnected.\n"
         if "reset_reason" in event:
             reason = event["reset_reason"]
             if not isinstance(reason, str) or not reason.isprintable():
                 return raw
             if not self._opening or self._reopened or reason != "power_on":
-                notice += f"[{uptime} ms] Bo khởi động lại (reset_reason={reason}).\n"
+                notice += f"[{uptime} ms] Board restarted (reset_reason={reason}).\n"
         if self._reopened:
-            notice += "Monitor đã kết nối lại và tự gửi Stop.\n"
+            notice += "Monitor reconnected and automatically sent Stop.\n"
             self._reopened = False
         self._running = bool(phase or event["opt_running"] or event["tsl_running"])
         if any(key in event for key in ("error", "tsl_error", "temperature_error", "usb_stop_error")):

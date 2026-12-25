@@ -1,12 +1,12 @@
-# Phân tích ngoại tuyến trên phổ DataverseNO
+# Offline Reference Analysis on DataverseNO Spectra
 
-Thư mục này lưu nghiên cứu Python độc lập với quá trình biên dịch firmware. [Bộ dữ liệu của S. S. Fuglerud](https://doi.org/10.18710/NSHFAK) (DataverseNO 2.1, CC0) gồm 393 phổ dung dịch glucose và các chất gây nhiễu trong đệm PBS. [Mô tả của tác giả](ml/data/reference/source_readme.txt) nêu thiết bị, điều kiện thu và các biến.
+This directory contains a standalone Python study independent of firmware compilation. The [S. S. Fuglerud dataset](https://doi.org/10.18710/NSHFAK) (DataverseNO v2.1, CC0-1.0) contains 393 NIR spectra of aqueous glucose solutions mixed with interferents in PBS buffer. The [author's README](ml/data/reference/source_readme.txt) documents the spectrometer, acquisition conditions, and variables.
 
-Đầu vào là độ hấp thụ (AU) do máy quang phổ nguồn xuất ra. Nhãn là nồng độ dung dịch đã pha. **Không áp hệ số này lên mã ADC hoặc điện áp của mạch NIR.** Kết quả chỉ đánh giá dữ liệu nguồn, chưa xác nhận khả năng đo của PCB.
+Model inputs are absorbance values (AU) exported by the source benchtop spectrometer, and targets are prepared reference glucose concentrations (converted from mmol/L to mg/dL). **Do not apply these coefficients to ADC counts or voltages from the NIR hardware PCB.** Results evaluate only the external reference dataset and do not validate the measurement accuracy of the PCB.
 
-## Chạy lại
+## Reproducing the Study
 
-Đứng tại `Project_CE/reference/`, dùng môi trường ảo Python 3.11. Cài các phiên bản trong [pyproject.toml](pyproject.toml) một lần, sau đó có thể chạy nghiên cứu ngoại tuyến.
+From `NIR-Glucose-System/reference/`, use a dedicated **Python 3.11** virtual environment (see [GUIDE.md](../GUIDE.md#7-setting-up-and-running-the-offline-reference-ml-study) for step-by-step OS-specific setup). Install the pinned dependencies in [pyproject.toml](pyproject.toml) once, then run and verify the study offline:
 
 ```sh
 python -m pip install -e ".[lint]"
@@ -16,12 +16,18 @@ python -m ruff check ml/glucose_ce tools/study
 python -m ruff format --check ml/glucose_ce tools/study
 ```
 
-[Trình chạy](tools/study/run_once.py) tạo kết quả tạm và chạy [kiểm chứng độc lập](tools/study/verify_results.py) trước khi thay bộ kết quả cục bộ trong `ml/results/run/`. Đọc `REPORT.vi.md` để xem sai số, `manifest.json` để truy vết mã và dữ liệu, `verification.json` để xem kết quả đối chiếu. Các tệp này được tạo tại chỗ và không lưu vào Git.
+[run_once.py](tools/study/run_once.py) stages results in a temporary directory and runs [verify_results.py](tools/study/verify_results.py) before atomically publishing to `ml/results/run/`. Inspect `REPORT.md` for test-set errors and plots, `manifest.json` for SHA-256 provenance of code, inputs, and artifacts, and `verification.json` for the independent verification receipt. Generated result files are local-only and excluded from Git.
 
-[Bản trích ba bước sóng](ml/data/reference/samples.csv), [phổ đầy đủ](ml/data/reference/full_spectra.npz) và [thông tin kiểm tra nguồn](ml/data/reference/metadata.json) đã có sẵn. Nếu cần tải lại dữ liệu gốc để đối chiếu, dùng `python tools/study/fetch_reference.py --output local/extraction` trước khi chạy nghiên cứu. Lệnh này ghi bản trích vào thư mục riêng.
+The [three-wavelength extract](ml/data/reference/samples.csv), [full-spectrum archive](ml/data/reference/full_spectra.npz), and [pinned source metadata](ml/data/reference/metadata.json) are bundled in the repository. To re-download and verify the raw DataverseNO files independently before running the study, run:
 
-## Cách đọc kết quả
+```sh
+python tools/study/fetch_reference.py --output local/extraction
+```
 
-- [Cấu hình](ml/config/study.json) so sánh OLS, Ridge, PLS và SVR-RBF ở 850, 940 và 1050 nm. Cùng một thành phần dung dịch chỉ thuộc một tập. Mô hình học từ 197 dòng fit, chọn cấu hình trên 76 dòng tune, rồi đánh giá 120 dòng test.
-- Mốc so sánh là trung bình nhãn của tập fit. Khoảng bootstrap ghép cặp lấy lại nguyên nhóm thành phần trên tập test. Dữ liệu test chỉ đến từ một ngày và đã được xem trước khi điều chỉnh quy tắc xử lý hòa điểm. Đây là phân tích hồi cứu.
-- Nhiệt độ ghi trong dữ liệu nguồn và PLS trên toàn bộ 4.200 bước sóng được đánh giá riêng. Cả hai phép phân tích đều nằm ngoài quy trình chọn mô hình ba bước sóng.
+This writes a separate verified extract into `local/extraction/` without modifying bundled files.
+
+## Interpreting Results
+
+- [study.json](ml/config/study.json) compares `OLS`, `Ridge`, `PLS`, and `SVR-RBF` at 850, 940, and 1050 nm. Identical five-analyte compositions never cross split boundaries: models are fitted on 197 fit rows, tuned on 76 tune rows, and evaluated on 120 test rows.
+- The fixed baseline is the mean glucose concentration of the fit partition. Paired cluster bootstrap resamples whole composition groups with replacement on the test partition. Because all test spectra come from a single acquisition day and historical test outputs were inspected before revising the tie-breaking rule, this evaluation is retrospective.
+- Source temperature (`ols_temperature`) and full-spectrum `PLS` across all 4,200 wavelengths (`pls_full_spectrum`) are evaluated separately as exploratory diagnostics outside three-wavelength model selection.

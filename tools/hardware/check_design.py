@@ -126,7 +126,10 @@ def verify_header(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--evidence", type=Path, default=EVIDENCE, help="Minh_chung_phan_cung folder"
+        "--evidence",
+        type=Path,
+        default=EVIDENCE,
+        help="Path to the external CO4041 hardware evidence folder",
     )
     parser.add_argument(
         "--original", type=Path, help="Also compare the original KiCad folder"

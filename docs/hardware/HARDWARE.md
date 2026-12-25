@@ -1,59 +1,59 @@
-# Đối chiếu firmware với thiết kế NIR
+# Firmware-to-Hardware Design Reference
 
-Bảng dưới ghi các kết nối trên bản vẽ và chân mà phần mềm sử dụng. Tên mạng trong KiCad xác định đường nối bên trong PCB. Để xác nhận dây từ Yolo UNO tới từng chân cần đo thông mạch trên bộ cáp thực tế.
+This document maps the PCB schematic and netlist connections to the pins used by the firmware. KiCad net names define the copper routing inside the PCB; continuity testing on the physical harness is still required to confirm every wire between the Yolo UNO and the NIR board.
 
-## Giao diện đang triển khai
+## Implemented Interfaces
 
-Đối chiếu [cấu hình bo](../../firmware/include/config/yolo_uno.h), [điều khiển GPIO](../../firmware/src/hal/leds.cpp) và [trình điều khiển ADS1115](../../firmware/src/drivers/ads1115.cpp) với `03_Linh_kien/Netlist.xml` và bảng chân ở Chương 6 của CO4041. Số sau dấu chấm là chân **đầu nối hoặc đế mô-đun**. [Sơ đồ đấu nối](So-do-ket-noi-Yolo-UNO-NIR.pdf) minh họa thứ tự dây dự kiến. Tên tệp cấu hình cũ ở chân trang PDF đã được thay bằng `yolo_uno.h` trong mã nguồn.
+Cross-referenced from [yolo_uno.h](../../firmware/include/config/yolo_uno.h), [leds.cpp](../../firmware/src/hal/leds.cpp), and [ads1115.cpp](../../firmware/src/drivers/ads1115.cpp) against `03_Linh_kien/Netlist.xml` and the Chapter 6 pinout table of the CO4041 report. Numbers after the decimal point denote **connector or module-socket pins**. The [wiring diagram](Yolo-UNO-NIR-Wiring-Diagram.pdf) illustrates the intended cable order.
 
-Để thử riêng đường thu trên sơ đồ PDF, gửi `Stop`, sau đó `Start OPT` cho J4/U1 và `Start TSL` cho J7. Gửi `Stop` khi kết thúc.
+To test the receiver paths shown in the wiring diagram independently, send `Stop`, then `Start OPT` for `J4`/`U1` and `Start TSL` for `J7`. Send `Stop` when finished.
 
-| Giao diện | Kết nối theo hồ sơ | Ý nghĩa đối với firmware |
+| Interface | Design Package Connection | Meaning to Firmware |
 | --- | --- | --- |
-| J1, I²C | J1.1 SCL tới U1.3, J1.2 SDA tới U1.4, J1.3 +3V3, J1.4 GND | SCL GPIO12, SDA GPIO11. R10 và R11 là hai vị trí kéo lên 4,7 kΩ, mặc định để trống (DNP). |
-| J2.1 | `LED1_EN` tới Q4, nhánh J8 có nhãn 940 nm | Kênh thứ nhất dùng GPIO18. |
-| J2.2 | `LED2_EN` tới Q5, nhánh J9 có nhãn 850 nm | Kênh thứ hai dùng GPIO21. |
-| J2.3, J2.4 và J5 | J2.3 để hở, J2.4 GND. J5.1 +5V cấp cho nhánh phát và qua R27 tới +5VA, J5.2 GND | Hai nguồn dùng chung GND. Mức GPIO chỉ cho biết trạng thái điều khiển. |
-| J4, OPT101 | J4.1 +3V3, J4.2/5/6 GND. J4.3 và J4.4 nối chung tại `OPT_OUT`, qua R28 (470 Ω) tới U1.7. C14 (100 nF) nối U1.7 xuống GND | `Start OPT` đọc AIN0 cả khi bật và tắt LED. Để kiểm tra đường thu cần đối chiếu điện áp ở hai phía R28. |
-| U1, ADS1115 | U1.1 và U1.5 (ADDR) nối +3V3, U1.2 GND, U1.6 (ALERT/RDY) để hở, U1.9 và U1.10 nối GND | Địa chỉ 7 bit `0x49`. Phần mềm đọc trạng thái chuyển đổi qua I²C. AIN2 và AIN3 là hai điểm kiểm tra gần 0 V theo thiết kế. |
-| J6, TMP117 (tùy chọn) | J6.1 +3V3, J6.2 GND, J6.3 SCL, J6.4 SDA | `Start` đọc một lần tại `0x48` khi ADD0 trên mô-đun nối GND. |
-| J7, TSL2591 (tùy chọn) | J7.1 +3V3, J7.2 GND, J7.3 SCL (GPIO12), J7.4 SDA (GPIO11). Để hở INT. | [Đọc tại `0x29`](../../firmware/README.md) bằng `Start TSL` mỗi giây. Gửi `Stop TSL` để dừng riêng J7. |
+| `J1`, I²C | `J1.1` SCL to `U1.3`, `J1.2` SDA to `U1.4`, `J1.3` `+3V3`, `J1.4` `GND` | `SCL = GPIO12`, `SDA = GPIO11`. `R10` and `R11` are 4.7 kΩ pull-up footprints, marked DNP by default. |
+| `J2.1` | `LED1_EN` to `Q4`, `J8` branch labeled `940 nm` | Channel 1 driven on `GPIO18`. |
+| `J2.2` | `LED2_EN` to `Q5`, `J9` branch labeled `850 nm` | Channel 2 driven on `GPIO21`. |
+| `J2.3`, `J2.4`, and `J5` | `J2.3` NC, `J2.4` `GND`. `J5.1` `+5V` supplies emitter branches and feeds `+5VA` via `R27`, `J5.2` `GND` | Both supply rails share a common `GND`. GPIO readback reflects only the control logic level. |
+| `J4`, OPT101 | `J4.1` `+3V3`, `J4.2`/`5`/`6` `GND`. `J4.3` and `J4.4` tied together at `OPT_OUT`, routed through `R28` (470 Ω) to `U1.7`. `C14` (100 nF) from `U1.7` to `GND` | `Start OPT` samples `AIN0` with LEDs both on and off. Verify the receiver path by comparing voltages on both sides of `R28`. |
+| `U1`, ADS1115 | `U1.1` and `U1.5` (`ADDR`) tied to `+3V3`, `U1.2` `GND`, `U1.6` (`ALERT/RDY`) NC, `U1.9` and `U1.10` tied to `GND` | 7-bit `I2C` address `0x49`. Conversion status is polled over `I2C`. `AIN2` and `AIN3` are tied to `GND` (~0 V test points by design). |
+| `J6`, TMP117 (optional) | `J6.1` `+3V3`, `J6.2` `GND`, `J6.3` `SCL`, `J6.4` `SDA` | `Start` performs a single read at `0x48` when `ADD0` on the module is tied to `GND`. |
+| `J7`, TSL2591 (optional) | `J7.1` `+3V3`, `J7.2` `GND`, `J7.3` `SCL` (`GPIO12`), `J7.4` `SDA` (`GPIO11`). Leave `INT` unconnected. | [Sampled at `0x29`](../../firmware/README.md) once per second with `Start TSL`. Send `Stop TSL` to stop `J7` alone. |
 
-**Thứ tự chân J6 và J7 khác J1.** Cả ba đầu nối dùng chung bus I²C. Trước khi cấp nguồn, kiểm tra điện trở kéo lên và chân ADD0 của TMP117. Nối ADD0 lên +3V3 sẽ làm TMP117 trùng địa chỉ `0x49` với ADS1115. Một địa chỉ có phản hồi vẫn có thể do hai thiết bị dùng chung địa chỉ.
+**Warning: Pin ordering on `J6` and `J7` differs from `J1`.** All three headers share the same `I2C` bus. Before applying power, inspect bus pull-up resistors and verify that `ADD0` on the `TMP117` module is tied to `GND`. Tying `ADD0` to `+3V3` places `TMP117` at `0x49`, colliding with `ADS1115`. An `I2C` ACK alone cannot distinguish two colliding devices at the same address.
 
-Hai đường LED tác động mức thấp. R21 và R22 kéo lên +3V3. Nhãn cổng `D10-D9` trên J2 chưa đủ để suy ra thứ tự dây. Chỉ gán tên nhánh trên một bản ghi sau khi đối chiếu cáp và dòng qua R1, R2. Các bước sóng trong bảng là nhãn thiết kế. Hồ sơ chưa xác nhận mã LED được lắp hoặc phổ phát.
+Both LED control lines are **active-LOW**, with `R21` and `R22` pulling them up to `+3V3`. The silkscreen label `D10-D9` on `J2` is not sufficient by itself to guarantee harness wire order; assign channel labels in measurement logs only after verifying the physical cable and measuring drive current across `R1` and `R2`. Wavelengths listed above are design labels; the design package does not verify the exact installed LED part numbers or emission spectra.
 
-## Những kết nối còn để ngỏ
+## Unimplemented / Reserved Connections
 
-- J3.1 điều khiển `LED3_EN` cho J10. Sơ đồ ghi `LED3_NIR` và chưa chỉ định bước sóng. Firmware hai kênh không điều khiển chân này.
-- J11.2 đi qua R29 tới U1.8 (AIN1), với C13 xuống GND. Hồ sơ quy định lắp R26 khi dùng photodiode và bỏ R26 khi dùng OPT101 thứ hai. Chưa xác nhận cấu hình đầu thu tham chiếu.
+- `J3.1` drives `LED3_EN` for branch `J10` (`LED3_NIR`, wavelength unspecified). The two-channel firmware does not control this pin.
+- `J11.2` routes through `R29` (470 Ω) to `U1.8` (`AIN1`), with `C13` (100 nF) to `GND`. The design specifies populating `R26` for a discrete photodiode and omitting `R26` when using a second `OPT101`. The reference detector configuration has not yet been finalized.
 
-## Kiểm tra trên tệp
+## Static File Verification
 
-Thư mục hồ sơ là `../CO4041_Report/Minh_chung_phan_cung`, tính từ gốc `Project_CE`. Chạy [công cụ đối chiếu](../../tools/hardware/check_design.py) bằng Python 3.9 trở lên. Lệnh thứ hai so sánh thêm với bộ tệp KiCad gốc nếu có.
+The external hardware evidence directory defaults to `../CO4041_Report/Minh_chung_phan_cung` relative to the repository root (`NIR-Glucose-System`). Run [check_design.py](../../tools/hardware/check_design.py) using Python 3.9 or newer. The second invocation also compares byte-for-byte against an original KiCad directory if available:
 
 ```sh
 python tools/hardware/check_design.py
 python tools/hardware/check_design.py --evidence ../CO4041_Report/Minh_chung_phan_cung --original ../NIR_Glucose_System/NIR_Glucose_System
 ```
 
-Công cụ chỉ đọc tệp. Nó kiểm tra SHA-256 theo danh sách đi kèm, các mạng tại J1–J11, U1, các điện trở kéo lên và hai mạch RC, sau đó đối chiếu khai báo chân và địa chỉ ADS1115 trong `yolo_uno.h` với bảng trên. Thay đổi cách khai báo hằng C++ cũng có thể yêu cầu cập nhật phép kiểm tra văn bản này. Công cụ trả mã khác 0 khi thiếu hồ sơ hoặc phát hiện sai khác.
+The checker is strictly read-only. It verifies every SHA-256 digest in `SHA256SUMS.txt`, validates nets on `J1`–`J11`, `U1`, pull-up resistors, and both RC input filters, and checks that pin and `ADS1115` address constants in `firmware/include/config/yolo_uno.h` match the table above. Changing the C++ constant declaration syntax may require updating the parser in `check_design.py`. The script exits with a non-zero status if evidence files are missing or any mismatch is detected.
 
-| Phép đối chiếu đã chạy trên bộ hồ sơ hiện tại | Kết quả |
+| Static Checks Run on the Current Design Package | Recorded Result |
 | --- | --- |
-| `SHA256SUMS.txt` và bản gốc | 37/37 tệp khớp danh sách. Bốn tệp KiCad và `gerber.zip` khớp bản gốc từng byte. |
-| `04_Kiem_tra/doi_chieu.py` | 71/71 vị trí, 179/179 chân và 301/301 lỗ khoan khớp theo tiêu chí của chương trình. Ba bảng CSV tạo lại trùng từng byte với bản lưu. |
-| `04_Kiem_tra/kiem_tra_gerber.py` | 22/22 tệp khớp giữa hai bản xuất sau chuẩn hóa. |
-| `04_Kiem_tra/kiem_tra_duong_mach.py` | 3.338 đoạn mạch, 241 via, trong đó 185 via GND. |
+| `SHA256SUMS.txt` and original files | 37/37 files match the manifest. All four KiCad files and `gerber.zip` match originals byte-for-byte. |
+| `04_Kiem_tra/doi_chieu.py` | 71/71 component positions, 179/179 pins, and 301/301 drill holes match the script criteria. All three regenerated CSV tables match saved copies byte-for-byte. |
+| `04_Kiem_tra/kiem_tra_gerber.py` | 22/22 Gerber files match between exports after normalization. |
+| `04_Kiem_tra/kiem_tra_duong_mach.py` | 3,338 track segments and 241 vias, including 185 `GND` vias. |
 
-Ba chương trình trong hồ sơ chạy riêng theo `00_Huong_dan.md`. Với `doi_chieu.py`, đặt `--out` tới thư mục mới để giữ nguyên bản lưu. Xuất lại netlist và các tệp đối chiếu cùng phiên bản nếu sửa sơ đồ hoặc PCB.
+The three package-internal verification scripts are executed independently according to `00_Huong_dan.md` inside the evidence package. When running `doi_chieu.py`, pass `--out` pointing to a new directory so archived baselines remain untouched. Re-export the netlist and all comparison tables together whenever the schematic or PCB is modified.
 
-**ERC và DRC** được đọc từ các báo cáo KiCad 10.0.8 có sẵn trong `04_Kiem_tra`. Chưa chạy lại hai phép kiểm tra này. Cả hai báo cáo DRC ghi 0 vi phạm theo các quy tắc đã bật. ERC ghi 0 lỗi và **5 cảnh báo** `lib_symbol_mismatch` của LM324 tại U2. Hồ sơ `Doi_chung_U2` ghi nhận danh sách kết nối 179 chân giữ nguyên qua ba lượt đối chứng. Cần rà lại ký hiệu và thư viện khi xuất bản thiết kế tiếp theo.
+**ERC and DRC** results were read from the existing KiCad 10.0.8 reports in `04_Kiem_tra` and have not been re-executed here. Both DRC reports record 0 violations under enabled rules. ERC records 0 errors and **5 warnings** (`lib_symbol_mismatch`) for `LM324` at `U2`. The `Doi_chung_U2` record confirms that the 179-pin net connectivity remained unchanged across three cross-checks. Review the symbol and library references before the next design revision.
 
-## Kiểm tra trên PCB
+## Physical PCB Bring-Up Checklist
 
-1. Khi ngắt nguồn, kiểm tra đúng phiên bản bo, chiều đầu nối, thứ tự cáp J1/J2/J5, chân mô-đun J4/U1 và cấu hình linh kiện đã lắp.
-2. Ghi điện áp hai đường nguồn, mức nghỉ và sườn tín hiệu I²C. Kiểm tra từng nhánh từ lúc khởi động, khi bật, khi chuyển kênh và khi dừng. Đo riêng sụt áp trên R1, R2 và kiểm tra nhánh J10 còn để ngỏ.
-3. Đối chiếu phản hồi địa chỉ với thanh ghi U1, rồi thử ADC bằng điện áp đã biết. Ghi đồng thời điện áp J4.3, U1.7, mã ADC, cấu hình và mốc thời gian để kiểm tra đường thu và khoảng chờ sau chuyển kênh.
+1. **Power off:** Verify the exact Yolo UNO board revision, header orientations, `J1`/`J2`/`J5` harness pin order, `J4`/`U1` module pinouts, and populated component values (`R10`/`R11`, `R26`, `R28`, `C14`, `TMP117` `ADD0`).
+2. **Power & control lines:** Measure both supply rails (`+3.3 V`, `+5 V`), idle `I2C` levels, and `I2C` signal edges. Test each emitter branch across boot, active, channel-switch, and stop transitions. Measure voltage drops across `R1` and `R2` individually, and verify the unused `J10` branch stays off.
+3. **Receiver & ADC:** Verify `U1` address ACK and register contents, then test `ADS1115` with a known DC voltage. Record `J4.3` voltage, `U1.7` voltage, raw ADC counts, `CONFIG` word, and timestamps simultaneously to characterize the receiver path and settling behavior after channel switches.
 
-Các kiểm tra trên tệp chưa xác nhận dòng LED, đáp ứng quang, nhiễu, thời gian xác lập hoặc độ chính xác đo của thiết bị.
+Static file checks do not validate LED drive current, optical response, noise floor, settling time, or measurement accuracy of the physical hardware. See [GUIDE.md](../../GUIDE.md) for firmware build, flash, and bring-up commands.
