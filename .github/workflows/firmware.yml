@@ -5,15 +5,32 @@ permissions:
   contents: read
 
 jobs:
+  docker:
+    name: Compose and board-free tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate all Compose services
+        run: docker compose --profile reference config -q
+      - name: Build and run the firmware simulation and monitor tests
+        run: docker compose run --rm --build -T tests
+
   firmware:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
       - run: python -m pip install platformio==6.2.0
       - run: python scripts/build_firmware.py
+      - run: python scripts/test_host.py
       - uses: actions/upload-artifact@v4
         with:
           name: yolo_uno

@@ -44,9 +44,9 @@ If USB CDC remains unavailable continuously for `usbDisconnectGraceMs` (1,000 ms
 
 | Group | Start | Stop |
 | --- | --- | --- |
-| LED | `Start LED` alternates `GPIO18` and `GPIO21` continuously for 30,000 ms per channel without requiring `I2C`. Both pins are driven `HIGH` and verified before enabling the next channel. | `Stop LED` drives both pins `HIGH`. Running sensors continue uninterrupted. |
+| LED | `Start LED` alternates `GPIO18` and `GPIO21` continuously for 30,000 ms per channel without requiring `I2C`. Both pins are driven `HIGH` and verified before enabling the next channel. | `Stop LED` drives both pins `HIGH`. Sensors stay enabled. A phase change [reschedules active measurements](#acquisition-timing). |
 | OPT | `Start OPT` verifies `ADS1115` readiness at `0x49`, waits 20 ms (`optSettleMs`), then samples `AIN0` periodically. | `Stop OPT` cancels the `OPT` polling schedule. An unexpected ADC conversion error also turns off the LEDs. |
-| TSL | `Start TSL` verifies device ID `0x50` at `0x29` and starts an integration cycle. | `Stop TSL` cancels the `TSL` schedule and powers down the sensor if an integration is active. If power-down fails, a subsequent stop command can retry. |
+| TSL | `Start TSL` verifies device ID `0x50` at `0x29` and starts an integration cycle. | `Stop TSL` cancels the `TSL` schedule and requests power-down when an integration is active or a previous disable write failed. `Stop TSL` and global `Stop` can retry even after a failed start. |
 
 Global `Start` rechecks the ADC before enabling illumination even if `OPT` is already running. If the ADC check fails, the firmware stops `OPT` and LEDs but still attempts to start `TSL`. If only `TSL` fails, LEDs and `OPT` continue running. When both sensors fail, the JSON reply carries both `error` and `tsl_error`. Global `Start` also reads `TMP117` once if it responds at `0x48`.
 
@@ -61,7 +61,7 @@ Whenever the LED phase changes, the firmware reschedules the next `OPT` read 20 
 ## Optional Sensors
 
 - **[TMP117](https://www.ti.com/lit/ds/symlink/tmp117.pdf)**: The driver verifies device ID `(id & 0x0FFF) == 0x0117` at `0x48`, reads the temperature register (`0x00`), and returns `tmp117_not_ready` if the register still holds the power-on reset value `0x8000`. All other values are decoded as signed 16-bit two's-complement integers divided by `128.0` to obtain °C.
-- **[TSL2591](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf)**: The [J7 driver](../firmware/src/drivers/tsl2591.cpp) checks device ID `0x50` at `0x29` and starts a single integration at low gain (`AGAIN=0`) and 100 ms nominal exposure (`ATIME=0`). After 120 ms, it polls `STATUS.AVALID`; if not yet ready, it retries every 10 ms up to a 200 ms timeout while leaving the main USB loop responsive between checks. Once `AVALID` is set, the driver reads all four bytes of `CH0` and `CH1` in one sequential `I2C` transfer and disables the sensor after every cycle, including on error or cancellation.
+- The [TSL2591 driver](../firmware/src/drivers/tsl2591.cpp) checks device ID `0x50` at `0x29` and starts a single integration at low gain (`AGAIN=0`) and 100 ms nominal exposure (`ATIME=0`). After 120 ms, it polls `STATUS.AVALID`. If the sample is unavailable, it retries every 10 ms up to a 200 ms timeout while leaving the main USB loop responsive between checks. Once `AVALID` is set, the driver reads all four bytes of `CH0` and `CH1` in one sequential `I2C` transfer. The firmware requests power-down after each cycle, error or cancellation. A failed write returns `tsl2591_disable` and leaves the sensor state uncertain until a later `Stop` or `Stop TSL` succeeds. See the [TSL2591 datasheet](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf).
 
 ## ADC Interface
 

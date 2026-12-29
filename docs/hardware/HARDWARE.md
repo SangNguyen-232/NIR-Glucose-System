@@ -4,9 +4,9 @@ This document maps the PCB schematic and netlist connections to the pins used by
 
 ## Implemented Interfaces
 
-Cross-referenced from [yolo_uno.h](../../firmware/include/config/yolo_uno.h), [leds.cpp](../../firmware/src/hal/leds.cpp), and [ads1115.cpp](../../firmware/src/drivers/ads1115.cpp) against `03_Linh_kien/Netlist.xml` and the Chapter 6 pinout table of the CO4041 report. Numbers after the decimal point denote **connector or module-socket pins**. The [wiring diagram](Yolo-UNO-NIR-Wiring-Diagram.pdf) illustrates the intended cable order.
+The table below maps [yolo_uno.h](../../firmware/include/config/yolo_uno.h), [leds.cpp](../../firmware/src/hal/leds.cpp), and [ads1115.cpp](../../firmware/src/drivers/ads1115.cpp) to `03_Linh_kien/Netlist.xml` and the Chapter 6 pinout table of the CO4041 report. Numbers after the decimal point denote **connector or module-socket pins**.
 
-To test the receiver paths shown in the wiring diagram independently, send `Stop`, then `Start OPT` for `J4`/`U1` and `Start TSL` for `J7`. Send `Stop` when finished.
+To test the receiver paths independently, send `Stop`, then `Start OPT` for `J4`/`U1` and `Start TSL` for `J7`. Send `Stop` when finished.
 
 | Interface | Design Package Connection | Meaning to Firmware |
 | --- | --- | --- |
@@ -29,6 +29,8 @@ Both LED control lines are **active-LOW**, with `R21` and `R22` pulling them up 
 - `J11.2` routes through `R29` (470 Ω) to `U1.8` (`AIN1`), with `C13` (100 nF) to `GND`. The design specifies populating `R26` for a discrete photodiode and omitting `R26` when using a second `OPT101`. The reference detector configuration has not yet been finalized.
 
 ## Static File Verification
+
+This check is optional. The Git repository and Docker images omit the report, original KiCad project and evidence package. You can build the firmware, run host tests and reproduce the spectral study from the clone alone.
 
 The external hardware evidence directory defaults to `../CO4041_Report/Minh_chung_phan_cung` relative to the repository root (`NIR-Glucose-System`). Run [check_design.py](../../tools/hardware/check_design.py) using Python 3.9 or newer. The second invocation also compares byte-for-byte against an original KiCad directory if available:
 

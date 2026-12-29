@@ -1,5 +1,7 @@
 # Serial Control Protocol for Yolo UNO
 
+To exercise command handling and the Monitor filter without a board, run `docker compose run --rm --build tests` from the repository root. See the [Docker guide](../GUIDE.md#63-containerized-build-with-docker) for firmware export. The physical serial session below runs on the host after [flashing the board](../GUIDE.md#65-flashing-and-monitoring-on-yolo-uno-hardware).
+
 Open the [PlatformIO Serial Monitor](../GUIDE.md#65-flashing-and-monitoring-on-yolo-uno-hardware) at **115200 baud** (`LF` line ending). On boot, the firmware keeps both LEDs off and leaves all sensors stopped. Every time the Monitor opens or reconnects, it automatically sends `Stop` once to halt any active acquisition. Once the board confirms the stopped state, the Monitor prints:
 
 ```text
@@ -46,7 +48,7 @@ To separate USB link instability from LED power draw, run `Start OPT` and `Start
 
 - The [Monitor filter](monitor/filter_led_status.py) formats sensor readings and notices on separate lines while leaving the raw wire format over USB as newline-delimited JSON. `OPT: OFF` or `TLS: OFF` means polling is stopped; the hardware modules remain powered.
 - After any valid command or phase switch, the `led_test` JSON record includes `led1`, `led2`, `opt_running`, and `tsl_running`. The `state`, `phase`, and `all_off` fields reflect only the LED schedule and `GPIO18`/`GPIO21` readback. Sensor `ON` indicates the firmware is actively polling that sensor.
-- Each `opt101` JSON record carries `raw` and `voltage_v`. Each `tsl2591` JSON record carries `ambient_ch0`, `ambient_ch1`, and `saturated`. Both sensors transmit independent lines stamped with LED levels and `uptime_ms`. `CH0` measures visible + IR light; `CH1` measures IR. At the 100 ms integration setting, saturation is flagged at or above [36,863 counts](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf#page=17) (displayed as `SATURATED` in the Monitor).
+- A successful `opt101` record carries `raw` and `voltage_v`. A successful `tsl2591` record carries `ambient_ch0`, `ambient_ch1`, and `saturated`. On failure, the record includes `error` and omits the measurement fields. Both sensors transmit independent lines stamped with LED levels and `uptime_ms`. `CH0` measures visible + IR light and `CH1` measures IR. At the 100 ms integration setting, saturation is flagged at or above [36,863 counts](https://look.ams-osram.com/m/c901de8e97608f8/original/TSL2591-DS000338.pdf#page=17) (displayed as `SATURATED` in the Monitor).
 - Global `Start` verifies `ADS1115` before turning on LEDs and performs a one-shot `TMP117` temperature read if present at `0x48`. If `ADS1115` is missing, LEDs stay off while `TSL2591` is still attempted. If `TSL2591` is missing, LEDs and `OPT` can still run. Check each group's status on error lines.
 - An `ADS1115` conversion error while illuminating stops both `OPT` and LEDs. A `TSL2591` error stops only `TSL`. Error `tsl2591_disable` means the sensor power-down write failed; inspect `I2C` and re-send `Stop TSL` or `Stop`.
 - Error `led_gpio_readback` halts all three groups and latches `Fault`. Inspect the LED control pins and send `Stop` to confirm both outputs return `HIGH`. `unknown_command` indicates invalid syntax. See [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for internal details.

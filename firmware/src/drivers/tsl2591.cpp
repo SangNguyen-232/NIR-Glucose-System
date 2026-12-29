@@ -18,11 +18,6 @@ constexpr uint32_t firstCheckMs = 120;
 constexpr uint32_t retryMs = 10;
 constexpr uint32_t timeoutMs = 200;
 
-const char *disable()
-{
-    return hal::writeByte(tslAddress, enableReg, 0) ? nullptr : "tsl2591_disable";
-}
-
 const char *readChannels(Ambient &result)
 {
     // Read both little-endian channel counts in a single I2C transfer.
@@ -33,6 +28,13 @@ const char *readChannels(Ambient &result)
     return nullptr;
 }
 } // namespace
+
+const char *Measurement::disable()
+{
+    // A failed write during start() can leave J7 powered before polling begins.
+    disablePending = !hal::writeByte(tslAddress, enableReg, 0);
+    return disablePending ? "tsl2591_disable" : nullptr;
+}
 
 const char *Measurement::start()
 {
@@ -75,7 +77,7 @@ bool Measurement::poll(Ambient &result, const char *&error)
 
 const char *Measurement::stop()
 {
-    if (!active()) return nullptr;
+    if (!active() && !disablePending) return nullptr;
     // A failed write leaves the device state uncertain. Let a later Stop retry.
     if (const char *error = disable()) return error;
     checkAfterMs = 0;

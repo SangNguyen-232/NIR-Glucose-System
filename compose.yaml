@@ -1,0 +1,19 @@
+services:
+  tests:
+    build:
+      context: .
+      target: host-tests
+    network_mode: none
+    read_only: true
+
+  study:
+    profiles: [reference]
+    build:
+      context: .
+      target: study
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./build/docker-study:/app/reference/ml/results

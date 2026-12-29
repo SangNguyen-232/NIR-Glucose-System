@@ -2,6 +2,8 @@
 
 This guide walks a new contributor from cloning **NIR-Glucose-System** to building, testing, flashing, and operating every component of the repository on **Windows** and **Linux**.
 
+**Using an Ubuntu VM?** [Clone the repository](#4-cloning-the-repository) on the guest filesystem, then go directly to [the Docker commands](#63-containerized-build-with-docker). The simulator, firmware export and reference study only use files from this clone. Sections 5 and 6.1 are optional for Docker users. Only the separate [hardware design check](#8-running-static-hardware-design-checks) reads files from outside the repository.
+
 ---
 
 ## Table of Contents
@@ -40,7 +42,7 @@ This guide walks a new contributor from cloning **NIR-Glucose-System** to buildi
 2. **Offline Reference Machine Learning Study (`reference/`)**
    - Standalone Python 3.11 analysis comparing `OLS`, `Ridge`, `PLS`, and `SVR-RBF` (plus exploratory `ols_temperature` and 4,200-channel `pls_full_spectrum` diagnostics) on the public DataverseNO NIR aqueous glucose dataset (`doi:10.18710/NSHFAK`, v2.1, CC0-1.0).
    - **Important scientific boundary:** Reference models use benchtop spectrometer absorbance (AU) inputs. Do **not** apply those coefficients to ADC counts or voltages produced by the firmware. Firmware builds do not require the reference Python packages.
-3. **Static Hardware Design Verifier (`tools/hardware/check_design.py`)**
+3. **Optional Static Hardware Design Verifier (`tools/hardware/check_design.py`)**
    - Read-only Python script that verifies SHA-256 digests, KiCad netlists, and board header declarations (`firmware/include/config/yolo_uno.h`) against the external CO4041 hardware evidence folder (`../CO4041_Report/Minh_chung_phan_cung`).
 
 ---
@@ -50,15 +52,14 @@ This guide walks a new contributor from cloning **NIR-Glucose-System** to buildi
 ```text
 NIR-Glucose-System/
 ├── .github/workflows/
-│   ├── firmware.yml                  # CI: builds ESP32-S3 firmware & uploads artifacts
+│   ├── firmware.yml                  # CI: Docker tests, native firmware build, host tests & artifacts
 │   └── reference.yml                 # CI: lints, formats, and runs reference ML study
 ├── .vscode/
 │   └── extensions.json               # Recommended & conflicting VS Code extensions
 ├── docs/
 │   ├── ARCHITECTURE.md               # Firmware layering, state machines, I²C & USB CDC design
 │   └── hardware/
-│       ├── HARDWARE.md               # Schematic/netlist-to-firmware mapping & PCB bring-up checklist
-│       └── Yolo-UNO-NIR-Wiring-Diagram.pdf  # One-page Yolo UNO <-> NIR PCB wiring diagram
+│       └── HARDWARE.md               # Wiring table, schematic/netlist mapping & PCB bring-up checklist
 ├── firmware/
 │   ├── README.md                     # Serial commands, Monitor output, JSON schema & error reference
 │   ├── LICENSE                       # MIT License for reused base portions
@@ -81,14 +82,18 @@ NIR-Glucose-System/
 │       └── verify_results.py         # Independent verification of hashes, metrics & models
 ├── scripts/
 │   ├── build_firmware.py             # Cross-platform firmware build + syntax + artifact checker
+│   ├── test_host.py                  # Native Python monitor tests and C++ simulation
 │   └── yolo.ps1                      # Windows PowerShell wrapper for PlatformIO workflows
 ├── tests/
 │   ├── serial.cpp                    # Host C++11 simulation test suite (mock clock, GPIO & I²C)
 │   └── test_monitor.py               # Python unittest suite for Serial Monitor filter
 ├── tools/hardware/
 │   └── check_design.py               # Read-only netlist, manifest, and header cross-checker
-├── Dockerfile                        # Multi-stage BuildKit image exporting firmware artifacts
+├── Dockerfile                        # Firmware export, host tests and offline study
+├── compose.yaml                      # One-shot tests and optional study services
+├── .dockerignore                     # Build inputs only, excludes local captures and outputs
 ├── GUIDE.md                          # This onboarding and operations guide (Windows & Linux)
+├── LICENSE                           # Project MIT license
 ├── platformio.ini                    # PlatformIO project & dependency manifest (env: yolo_uno)
 ├── .python-version                   # Pinned Python minor version (3.11)
 └── README.md                         # Project summary and documentation index
@@ -101,9 +106,9 @@ NIR-Glucose-System/
 | Component | Language / Runtime | Framework / Toolchain | Pinned Versions & Key Dependencies |
 | --- | --- | --- | --- |
 | **Embedded Firmware** | C++ (Arduino / ESP32-S3) | PlatformIO Core `6.2.0` (or PlatformIO IDE for VS Code) | `espressif32@7.1.3` (Arduino-ESP32 `2.0.17`), `bblanchon/ArduinoJson@7.4.3`, `adafruit/Adafruit NeoPixel@1.15.5` |
-| **Build & Monitor Tooling** | Python `3.11`, PowerShell (Windows), Bash (Linux) | PlatformIO CLI / `scripts/yolo.ps1` / `scripts/build_firmware.py` | Python `3.11` (`.python-version`), PlatformIO `6.2.0`, Windows PowerShell 5.1+ / PowerShell 7+, Linux Bash |
-| **Containerized Firmware Build** | Docker (Linux containers) | Docker BuildKit | Base image `python:3.11-slim-bookworm`, `platformio==6.2.0` |
-| **Host Firmware Tests** | C++11 & Python `3.11` | `g++` (Windows MSYS2 UCRT64/MinGW or Linux GCC) & `unittest` | `g++ -std=c++11 -Wall -Wextra -Werror`, `ArduinoJson@7.4.3`, PlatformIO Python env |
+| **Build & Monitor Tooling** | Python, PowerShell (Windows), Bash (Linux) | PlatformIO CLI / `scripts/yolo.ps1` / `scripts/build_firmware.py` | Python `>=3.9` per PlatformIO `6.2.0`, Python `3.11` in CI and Docker, Windows PowerShell 5.1+ / PowerShell 7+, Linux Bash |
+| **Docker tests, firmware export and reference study** | Docker (Linux containers) | BuildKit, Buildx and Compose v2 or later | Base image `python:3.11-slim-bookworm`, `platformio==6.2.0` for the firmware and tests |
+| **Host Firmware Tests** | C++11 & Python | `scripts/test_host.py`, `g++` (Windows MSYS2 UCRT64/MinGW or Linux GCC) & `unittest` | `g++ -std=c++11 -Wall -Wextra -Werror`, `ArduinoJson@7.4.3`, PlatformIO Python env |
 | **Reference ML Study (`reference/`)** | Python `>=3.11,<3.12` (strictly 3.11) | `setuptools>=68`, `pip`, `venv` | `numpy==1.26.4`, `scipy==1.11.4`, `scikit-learn==1.2.2`, `matplotlib==3.8.0`, optional `[lint]`: `ruff==0.17.8` |
 | **Static Hardware Checker** | Python `>=3.9` | Standard library only | No third-party packages required |
 | **Version Control & Formatting** | Git, EditorConfig, clang-format | `.gitattributes` (LF line endings), `.editorconfig`, `firmware/.clang-format` | Git 2.30+ recommended |
@@ -120,7 +125,7 @@ NIR-Glucose-System/
    ```powershell
    winget install --id Git.Git -e --source winget
    ```
-2. Open a new PowerShell window, verify Git, clone the repository, and verify the branch (`update` is the default branch):
+2. Open a new PowerShell window, verify Git, clone the repository, and check the default branch:
    ```powershell
    git --version
    git clone https://github.com/SangNguyen-232/NIR-Glucose-System.git
@@ -143,7 +148,7 @@ NIR-Glucose-System/
    # Arch Linux
    sudo pacman -S --needed git
    ```
-2. Verify Git, clone the repository, and verify the checked-out branch (`update` is the default branch):
+2. Verify Git, clone the repository, and check the default branch:
    ```bash
    git --version
    git clone https://github.com/SangNguyen-232/NIR-Glucose-System.git
@@ -151,9 +156,24 @@ NIR-Glucose-System/
    git status -sb
    ```
 
-Expected output from `git status -sb` on both operating systems starts with `## update...origin/update` and shows no uncommitted changes.
+A fresh clone should track the remote's default branch and show no uncommitted changes. To confirm the branch name, run `git ls-remote --symref origin HEAD`. The clone contains everything needed for the [Docker workflows](#63-containerized-build-with-docker) and the native tests. Skip section 8 unless you also have the external hardware evidence package.
 
 > **Line endings:** `.gitattributes` enforces `LF` line endings for text source files and preserves `reference/ml/data/reference/source_readme.txt` unmodified so SHA-256 verification succeeds identically on Windows and Linux.
+
+### Sharing the standalone source
+
+Use the directory containing `platformio.ini`, `compose.yaml` and `Dockerfile` as the repository root and Docker build context. Keep the course report, original KiCad design and hardware evidence outside that directory. The bundled spectra under `reference/ml/data/` are inputs for the optional study. Local captures and generated outputs stay in the ignored directories listed in [.gitignore](.gitignore).
+
+Before publishing from a Git checkout, confirm the root and review both the file list and the history of the branch you plan to share.
+
+```sh
+git rev-parse --show-toplevel
+git status --short --untracked-files=all
+git ls-files
+git log --oneline HEAD -- '*.pdf' '*.kicad_pcb' '*.kicad_sch'
+```
+
+Deleting a report from the working tree leaves it in earlier commits. If only the current source may be shared, review the history separately before pushing a branch. The Docker workflows do not require a `.git` directory.
 
 ---
 
@@ -207,22 +227,38 @@ Run all commands in this section from the **repository root** (`NIR-Glucose-Syst
 
 #### Linux
 
-**1. Install system packages (Python 3.11, venv, and C++ compiler for host tests)**
+**Ubuntu VM quick start**
+
+Work in a writable directory on the Ubuntu filesystem, for example `~/NIR-Glucose-System`. A VM shared folder can prevent executable files or symbolic links. Use a fresh clone or copy only this repository's source files, including `scripts/`, `tests/`, `firmware/` and `platformio.ini`. Leave any Windows `.pio/`, `.venv-pio/` and `build/` directories behind. The course report and KiCad folders are unnecessary for both commands.
 
 ```bash
-# Debian 12 / Ubuntu 22.04 (where python3.11 is in apt):
-sudo apt update && sudo apt install -y python3.11 python3.11-venv python3-pip g++ curl
-
-# Fedora:
-sudo dnf install -y python3.11 gcc-c++ curl
-
-# Arch Linux:
-sudo pacman -S --needed python gcc curl
+sudo apt-get update
+sudo apt-get install -y python3 python3-venv g++ ca-certificates
+python3 -m venv .venv-pio
+source .venv-pio/bin/activate
+python -m pip install platformio==6.2.0
+python scripts/test_host.py
+python scripts/build_firmware.py
 ```
 
-> **Ubuntu 24.04+ / newer distros without `python3.11` in default repos:** Install [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`), then create a Python 3.11 environment directly with `uv venv --python 3.11 .venv-pio` (or install `python3.11` via the `deadsnakes` PPA / `pyenv`).
+Use the normal guest account for Python and PlatformIO. The first command after installation checks the Python Monitor filter and simulates the firmware with the guest's `g++`. It can run before the ESP32 toolchain is installed. The final command downloads the ESP32-S3 toolchain and builds for the board. It verifies the three artifacts described in section 6.2. Neither command accesses USB. The VM runs the simulator, while the generated ESP32 firmware runs on the Yolo UNO.
 
-**2. Configure USB serial permissions and PlatformIO `udev` rules (required before flashing/monitoring)**
+After reconnecting to the VM, return to the same clone. Use the virtual environment directly, even without activating it in the new shell.
+
+```bash
+.venv-pio/bin/python scripts/test_host.py
+.venv-pio/bin/python scripts/build_firmware.py
+```
+
+**Other Linux setups**
+
+Install Python with `venv` and GCC's C++ compiler. On Fedora the package names are `python3` and `gcc-c++`. On Arch use `python` and `gcc`. Then follow the Ubuntu instructions from `python3 -m venv` onward. If you use the PlatformIO IDE extension, its bundled interpreter is at `~/.platformio/penv/bin/python`. You can run both scripts with that interpreter instead.
+
+To match CI, use `python3.11 -m venv .venv-pio` if available, or `uv venv --seed --python 3.11 .venv-pio` with [uv](https://docs.astral.sh/uv/). The independent [reference ML study](#7-setting-up-and-running-the-offline-reference-ml-study) specifically requires Python 3.11 in a separate environment.
+
+**USB setup for physical flashing and monitoring only**
+
+Skip this step for builds and simulations. For a real board, pass its USB device through to the guest and verify it appears in `pio device list`. Install `curl` if needed before fetching the rules.
 
 ```bash
 # Add your user to the serial device group:
@@ -238,26 +274,13 @@ sudo udevadm trigger
 
 Log out and log back in (or reboot) for the group change to take effect.
 
-**3. Create `.venv-pio`, install PlatformIO `6.2.0`, and verify**
-
-- **Option A — Standalone PlatformIO Core (Bash):**
-  ```bash
-  python3.11 -m venv .venv-pio
-  # Or with uv: uv venv --python 3.11 .venv-pio
-  source .venv-pio/bin/activate
-  python -m pip install --upgrade pip
-  python -m pip install platformio==6.2.0
-  python scripts/build_firmware.py
-  ```
-- **Option B — VS Code + PlatformIO IDE on Linux:**
-  Install `platformio.platformio-ide` in VS Code; its bundled tools are located at `~/.platformio/penv/bin/pio` and `~/.platformio/penv/bin/python`, so you can run `~/.platformio/penv/bin/python scripts/build_firmware.py`.
-
 ### 6.2 Firmware Command Reference
 
 | Purpose | Windows (PowerShell) | Linux (Bash, inside `.venv-pio`) |
 | --- | --- | --- |
 | Build firmware (`yolo_uno`) | `.\scripts\yolo.ps1 build` | `pio run -e yolo_uno` |
 | Build + syntax-check helpers + verify artifacts | `.\scripts\yolo.ps1 check` | `python scripts/build_firmware.py` |
+| Run both host test suites with `g++` and PlatformIO | `python scripts/test_host.py` in `.venv-pio` | `python scripts/test_host.py` |
 | Generate `compile_commands.json` for IDE | `.\scripts\yolo.ps1 compiledb` | `pio run -e yolo_uno -t compiledb` |
 | List connected serial ports | `.\scripts\yolo.ps1 ports` | `pio device list` |
 | Flash firmware to Yolo UNO | `.\scripts\yolo.ps1 upload -Port COMx` | `pio run -e yolo_uno -t upload --upload-port "$PORT"` |
@@ -275,7 +298,28 @@ Running `compiledb` creates `compile_commands.json` at the repository root (giti
 
 ### 6.3 Containerized Build with Docker
 
-To compile the firmware reproducibly without installing PlatformIO locally, use **Docker** with **Linux containers** and **BuildKit** enabled. [Dockerfile](Dockerfile) runs `python scripts/build_firmware.py` and exports `firmware.bin`, `firmware.elf`, and `firmware.map` into `./build/docker-firmware/`.
+On Ubuntu, install [Docker Engine, Buildx and the Compose plugin](https://docs.docker.com/engine/install/ubuntu/) in the VM. On Windows use Docker Desktop with Linux containers. Run the following commands from the directory containing [compose.yaml](compose.yaml). Check that `docker version` reports a Linux server and both plugins are available.
+
+```sh
+docker version
+docker buildx version
+docker compose version
+docker compose --profile reference config -q
+```
+
+Use BuildKit and Compose v2 or later. Keep the build context at `.` so the external report and KiCad projects stay outside Docker. [.dockerignore](.dockerignore) limits the context to build inputs, test sources, and bundled study data. The first build of each target needs internet access. Each command below runs to completion. No server, published port or USB device is needed.
+
+#### Test without hardware
+
+```sh
+docker compose run --rm --build tests
+```
+
+The `host-build` stage of [Dockerfile](Dockerfile) installs the ArduinoJson version from `platformio.ini` and compiles [tests/serial.cpp](tests/serial.cpp) with the native Linux compiler. The `tests` service runs the resulting simulator and the Monitor suite in the smaller `host-tests` image. Look for `PASS: native C++ firmware simulation`, then 11 Python tests and `OK`. No ESP32 toolchain or previous firmware build is required. See section 6.4 for native alternatives.
+
+#### Export the ESP32-S3 firmware
+
+The `firmware` target runs `python scripts/build_firmware.py` during the image build and exports `firmware.bin`, `firmware.elf` and `firmware.map` into `./build/docker-firmware/`. It is a file export. For USB deployment and the Serial Monitor, use the host commands in section 6.5.
 
 - **Windows (PowerShell — Docker Desktop set to Linux containers):**
   ```powershell
@@ -289,9 +333,34 @@ To compile the firmware reproducibly without installing PlatformIO locally, use 
   ls -la ./build/docker-firmware
   ```
 
+#### Run the optional reference study
+
+The [study service](compose.yaml) uses Python 3.11 and the bundled spectra. Explicitly selecting `study` enables its Compose profile. Both Compose services run offline with read-only root filesystems. The study uses a temporary directory in memory and mounts only `build/docker-study` as `/app/reference/ml/results`. Rebuild with `--build` after editing sources, tests or inputs.
+
+On **Ubuntu with Docker Engine**, create the output directory as the guest user and run the container with the same user and group IDs. This keeps the report writable by your account.
+
+```bash
+mkdir -p build/docker-study
+docker compose run --rm --build --user "$(id -u):$(id -g)" study
+docker compose run --rm --user "$(id -u):$(id -g)" study python tools/study/verify_results.py
+```
+
+On **Windows with Docker Desktop**, use PowerShell.
+
+```powershell
+docker compose run --rm --build study
+docker compose run --rm study python tools/study/verify_results.py
+```
+
+Check for `"verification_passed": true` in the study output and open `build/docker-study/run/REPORT.md` on the host. The next successful run replaces that generated run directory. Keep any notes elsewhere. Native runs use a separate `reference/ml/results/run/` directory.
+
 ### 6.4 Running Host-Side Tests (No Hardware Required)
 
-Both host test suites run against mocked hardware peripherals (simulated clock, GPIO, and I²C) and exit with code `0` on success. **Build the firmware at least once first** (`.\scripts\yolo.ps1 check` on Windows or `python scripts/build_firmware.py` on Linux) so PlatformIO downloads `ArduinoJson` into `.pio/libdeps/yolo_uno/ArduinoJson/src`.
+With `g++` on PATH and the PlatformIO environment activated, run `python scripts/test_host.py`. The [test runner](scripts/test_host.py) runs the 11 Monitor filter tests, then compiles and executes the C++ simulation with mocked clock, GPIO and I2C. A successful run prints `OK`, then `PASS: native C++ firmware simulation` and exits with code zero. The C++ executable is stored under `build/`.
+
+The runner reads the ArduinoJson pin from `platformio.ini`. It reuses a matching library from `.pio/libdeps/yolo_uno/` or asks PlatformIO to install just that library in `build/host-libs/<version>/`. A full firmware build is optional for this workflow.
+
+To run either suite separately, use the commands below. The **manual C++ commands** assume you already built the firmware so the headers exist in `.pio/libdeps/yolo_uno/ArduinoJson/src`. The Python tests only need the PlatformIO environment.
 
 #### 1. C++11 Command, Acquisition, Driver, and Protocol Simulation Suite ([tests/serial.cpp](tests/serial.cpp))
 
@@ -347,7 +416,7 @@ All 11 test cases should pass (`OK`).
 Before connecting or flashing a physical board:
 
 1. **Verify board revision and Flash size:** [firmware/boards/yolo_uno.json](firmware/boards/yolo_uno.json) uses an **8 MB Flash** partition table (`default_8MB.csv`). The [OhStem Yolo UNO product page](https://ohstem.vn/san-pham/yolo-uno/) lists conflicting Flash capacities between its overview text and specifications table — physically verify your board's Flash size before flashing.
-2. **Verify wiring, power rails, and I²C addresses:** Review [docs/hardware/HARDWARE.md](docs/hardware/HARDWARE.md) and [docs/hardware/Yolo-UNO-NIR-Wiring-Diagram.pdf](docs/hardware/Yolo-UNO-NIR-Wiring-Diagram.pdf). Confirm:
+2. **Verify wiring, power rails, and I²C addresses:** Review the [wiring table](docs/hardware/HARDWARE.md#implemented-interfaces) and [PCB bring-up checklist](docs/hardware/HARDWARE.md#physical-pcb-bring-up-checklist). Confirm:
    - `J1`, `J2`, and `J5` harness pin ordering.
    - `J6` (`TMP117`) and `J7` (`TSL2591`) pin order differs from `J1`.
    - `TMP117` `ADD0` is tied to `GND` (`0x48`), **not** `+3V3` (which would collide with `ADS1115` at `0x49`).
@@ -408,7 +477,7 @@ Store raw measurement logs under `local/` at the repository root (excluded from 
 
 ## 7. Setting Up and Running the Offline Reference ML Study
 
-The `reference/` directory is an independent Python project with its own [pyproject.toml](reference/pyproject.toml). It strictly requires **Python 3.11** (`>=3.11,<3.12`).
+The `reference/` directory is an independent Python project with its own [pyproject.toml](reference/pyproject.toml). It strictly requires **Python 3.11** (`>=3.11,<3.12`). For a Docker environment with these dependencies already installed, use [section 6.3](#63-containerized-build-with-docker). The following instructions are for a local Python environment.
 
 ### 7.1 Environment Setup (Python 3.11)
 
@@ -420,7 +489,7 @@ Set-Location .\reference
 # Create a Python 3.11 virtual environment using the Python Launcher:
 py -3.11 -m venv .venv
 # Or, if using uv:
-# uv venv --python 3.11 .venv
+# uv venv --seed --python 3.11 .venv
 
 .\.venv\Scripts\Activate.ps1
 $env:PYTHONUTF8 = "1"
@@ -437,7 +506,7 @@ cd reference
 # Create a Python 3.11 virtual environment:
 python3.11 -m venv .venv
 # Or, if Python 3.11 is not in your distro's apt repos, use uv:
-# uv venv --python 3.11 .venv
+# uv venv --seed --python 3.11 .venv
 
 source .venv/bin/activate
 python --version   # Must report Python 3.11.x
@@ -539,7 +608,7 @@ Installing the package exposes the `glucose-ce` command (also runnable as `pytho
 
 ## 8. Running Static Hardware Design Checks
 
-[tools/hardware/check_design.py](tools/hardware/check_design.py) requires **Python 3.9 or newer** (standard library only) and reads the external CO4041 hardware evidence package located alongside this repository at `../CO4041_Report/Minh_chung_phan_cung`.
+This optional check is independent of the firmware build, simulated tests and reference study. [tools/hardware/check_design.py](tools/hardware/check_design.py) requires **Python 3.9 or newer** (standard library only) and reads the external CO4041 hardware evidence package. Its default path is `../CO4041_Report/Minh_chung_phan_cung`. The Git clone does not include those files.
 
 Run from the repository root (`NIR-Glucose-System/`):
 
@@ -577,10 +646,12 @@ If the external `CO4041_Report` sibling folder is not present on your machine, t
 
 ## 9. Continuous Integration Workflows
 
-Two GitHub Actions workflows validate pushes and pull requests automatically:
+The [firmware workflow](.github/workflows/firmware.yml) starts two independent jobs on `ubuntu-latest` for each push and pull request.
 
-- **[.github/workflows/firmware.yml](.github/workflows/firmware.yml):** Runs on `ubuntu-latest` with Python `3.11`, installs `platformio==6.2.0`, executes `python scripts/build_firmware.py`, and uploads `firmware.bin`, `firmware.elf`, and `firmware.map` as the `yolo_uno` artifact.
-- **[.github/workflows/reference.yml](.github/workflows/reference.yml):** Triggers on changes under `reference/**` across both `ubuntu-latest` and `windows-latest` with Python `3.11` (`PYTHONUTF8=1`), installs `.[lint]`, runs `ruff check`, `ruff format --check`, and executes `python tools/study/run_once.py`.
+- The `docker` job validates both Compose services with `docker compose --profile reference config -q`. It then runs `docker compose run --rm --build -T tests` from a fresh checkout. This builds only the simulator and Monitor test image, with no ESP32 build or study run. The `-T` flag disables the interactive terminal in CI.
+- The `firmware` job installs `platformio==6.2.0` on Python 3.11, builds the ESP32-S3 firmware with `python scripts/build_firmware.py` and runs the native suites with `python scripts/test_host.py`. It uploads `firmware.bin`, `firmware.elf` and `firmware.map` as the `yolo_uno` artifact.
+
+The [reference workflow](.github/workflows/reference.yml) runs when a push or pull request changes `reference/**`, `.python-version` or that workflow file. On Ubuntu and Windows it installs `.[lint]` on Python 3.11, runs Ruff lint and formatting checks, then executes `python tools/study/run_once.py`.
 
 ---
 
@@ -593,14 +664,14 @@ Two GitHub Actions workflows validate pushes and pull requests automatically:
 | Windows | `tests/serial.cpp` fails to find `g++` or `<strings.h>` | MSVC does not ship POSIX `<strings.h>`, or MSYS2 `g++` is not on `PATH`. | Install MSYS2 UCRT64 GCC (`pacman -S mingw-w64-ucrt-x86_64-gcc`) and add `C:\msys64\ucrt64\bin` to `PATH`. |
 | Linux | `Permission denied: '/dev/ttyACM0'` during upload or monitor | User is not in the serial device group or `udev` rules are missing. | Add user to `dialout` (or `uucp` on Arch), install `99-platformio-udev.rules` (see [Section 6.1](#61-prerequisites-and-environment-setup)), and log out/in. |
 | Linux | Port busy or disconnects right after plugging in Yolo UNO | `ModemManager` probes `/dev/ttyACM*` CDC devices on some Linux desktops. | Ensure `99-platformio-udev.rules` is installed (sets `ENV{ID_MM_DEVICE_IGNORE}="1"`), or stop `ModemManager` while flashing. |
-| Linux | `python3.11: command not found` on Ubuntu 24.04+ | Newer Linux distributions ship Python 3.12+ by default. | Use `uv venv --python 3.11 .venv` (via `uv`), or install Python 3.11 from `deadsnakes` PPA / `pyenv`. |
+| Linux | `python3.11: command not found` | The guest ships another Python minor version. | Use `python3` for the firmware workflow in section 6.1. For the ML study use `uv venv --seed --python 3.11 .venv` inside `reference/`. |
 | Both | First build fails with download error | PlatformIO needs internet access once to fetch `espressif32@7.1.3` and `lib_deps`. | Connect to the internet and re-run the build command. |
 | Both | `tests/serial.cpp` fails to find `ArduinoJson.h` | PlatformIO library dependencies have not been downloaded yet. | Run `.\scripts\yolo.ps1 check` (Windows) or `python scripts/build_firmware.py` (Linux) once first. |
 | Both | `tests/test_monitor.py` raises `ModuleNotFoundError: No module named 'platformio'` | `unittest` was invoked with a Python interpreter that lacks PlatformIO. | Use `$HOME\.platformio\penv\Scripts\python.exe` (Windows), `~/.platformio/penv/bin/python` (Linux), or your activated `.venv-pio`. |
 | Both | `pip install -e ".[lint]"` in `reference/` rejects Python version | `reference/pyproject.toml` strictly requires `Python >=3.11,<3.12`. | Create `reference/.venv` specifically with Python 3.11. |
 | Both | Upload fails with missing or changed port after reset | ESP32-S3 native USB CDC can re-enumerate under a new port name. | Close all serial clients, re-run `ports` / `pio device list`, and pass the updated port name. |
 | Both | Monitor shows all four indicators switching to `OFF` mid-run | USB CDC disconnected for ≥1,000 ms, board reset/brownout, or Monitor reconnected. | Read the diagnostic line printed above `OFF` and follow [firmware/README.md](firmware/README.md#diagnosing-unexpected-all-off-transitions). |
-| Both | `check_design.py` exits non-zero with `FileNotFoundError` | The external sibling `../CO4041_Report/Minh_chung_phan_cung` package is not checked out beside this repo. | Place the CO4041 evidence directory at the default path or supply `--evidence <path>`. |
+| Both | `check_design.py` prints `Design check failed` with a missing file | The external hardware evidence package is absent or incomplete. | Skip this optional check or supply `--evidence <path>` pointing to the folder containing `SHA256SUMS.txt`. |
 
 ---
 
@@ -609,6 +680,5 @@ Two GitHub Actions workflows validate pushes and pull requests automatically:
 - [README.md](README.md) — High-level project overview and scope.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Detailed firmware module layering, timing, USB CDC handling, and driver protocols.
 - [docs/hardware/HARDWARE.md](docs/hardware/HARDWARE.md) — Schematic/netlist pin mapping, reserved connectors, and PCB bring-up checklist.
-- [docs/hardware/Yolo-UNO-NIR-Wiring-Diagram.pdf](docs/hardware/Yolo-UNO-NIR-Wiring-Diagram.pdf) — Printable one-page wiring diagram for Yolo UNO and the NIR circuit.
 - [firmware/README.md](firmware/README.md) — Serial command reference, JSON output fields, and error recovery guide.
 - [reference/README.md](reference/README.md) — Offline DataverseNO NIR reference study summary and interpretation rules.

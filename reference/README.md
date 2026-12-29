@@ -6,6 +6,20 @@ Model inputs are absorbance values (AU) exported by the source benchtop spectrom
 
 ## Reproducing the Study
 
+### Docker
+
+From the **repository root**, one level above this directory, run the following commands in Ubuntu Bash. Creating the results directory first and using your guest user ID keeps the generated files writable by your account.
+
+```sh
+mkdir -p build/docker-study
+docker compose run --rm --build --user "$(id -u):$(id -g)" study
+docker compose run --rm --user "$(id -u):$(id -g)" study python tools/study/verify_results.py
+```
+
+The image installs the Python dependencies at build time. The study and verifier run offline. A successful run publishes `REPORT.md`, `manifest.json`, `verification.json`, plots and models in `build/docker-study/run/`. See [the Docker guide](../GUIDE.md#63-containerized-build-with-docker) for PowerShell commands and rerun behavior.
+
+### Native Python
+
 From `NIR-Glucose-System/reference/`, use a dedicated **Python 3.11** virtual environment (see [GUIDE.md](../GUIDE.md#7-setting-up-and-running-the-offline-reference-ml-study) for step-by-step OS-specific setup). Install the pinned dependencies in [pyproject.toml](pyproject.toml) once, then run and verify the study offline:
 
 ```sh

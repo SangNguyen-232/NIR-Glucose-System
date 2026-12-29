@@ -22,6 +22,8 @@ class Measurement {
     const char *stop();
 
   private:
+    const char *disable();
+    bool disablePending = false;
     uint32_t startedMs = 0;
     uint32_t checkAfterMs = 0;
 };

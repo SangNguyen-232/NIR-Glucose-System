@@ -274,6 +274,16 @@ void tslReadinessAndFaults()
     assert(poll(50).isNull() && sensor.enabled);
     checkState(command("Stop TSL"), 0, false, false);
     assert(!sensor.enabled && poll(2000).isNull());
+
+    // An earlier session can leave the sensor powered. If the initial disable
+    // fails before an integration starts, Stop must still retry that write.
+    sensor = Sensor{};
+    sensor.enabled = sensor.failDisable = true;
+    assert(command("Start TSL")["error"] == "tsl2591_disable");
+    assert(command("Stop TSL")["error"] == "tsl2591_disable");
+    sensor.failDisable = false;
+    assert(command("Stop")["error"].isNull());
+    assert(!sensor.enabled);
 }
 
 void independentStops()
